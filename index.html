@@ -1,0 +1,1473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Humana &amp; Validia — Interactive Finland Care Units Map</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --background: #f8fafc;
+      --content: #f1f5f9;
+      --card: #ffffff;
+      --card-border: #e2e8f0;
+      --border: #cbd5e1;
+      --foreground: #0f172a;
+      --muted-foreground: #64748b;
+      --placeholder: #94a3b8;
+      --primary: #0f172a;
+      --primary-foreground: #ffffff;
+      --secondary: #e2e8f0;
+      --secondary-foreground: #1e293b;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #0b1120;
+        --content: #0f172a;
+        --card: #111827;
+        --card-border: #1e293b;
+        --border: #334155;
+        --foreground: #f1f5f9;
+        --muted-foreground: #94a3b8;
+        --placeholder: #64748b;
+        --primary: #3b82f6;
+        --primary-foreground: #ffffff;
+        --secondary: #1e293b;
+        --secondary-foreground: #e2e8f0;
+      }
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, "Helvetica Neue", Arial, sans-serif;
+      font-size: 14px;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    .map-svg { touch-action: none; user-select: none; -webkit-user-select: none; }
+    .hva-poly {
+      transition: fill 140ms ease, stroke-width 140ms ease, opacity 140ms ease;
+      cursor: pointer;
+    }
+    .marker-group { cursor: pointer; transition: opacity 140ms ease; }
+    .marker-group:hover .marker-halo { opacity: 0.28; }
+    .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 9999px; }
+    .city-label {
+      paint-order: stroke;
+      stroke: var(--card);
+      stroke-width: 3px;
+      stroke-linejoin: round;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen lg:h-[100dvh] lg:overflow-hidden flex flex-col">
+
+  <!-- Top Header -->
+  <header class="shrink-0 bg-[var(--card)] border-b border-[var(--border)] px-3 sm:px-5 py-2.5">
+    <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2 flex-wrap">
+          <h1 class="text-base sm:text-lg font-semibold tracking-tight leading-tight">
+            Humana &amp; Validia — Finland Care Units Map
+          </h1>
+          <span class="text-xs px-2 py-0.5 rounded-full bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">
+            164 Units · 3 Business Areas
+          </span>
+        </div>
+        <p class="text-xs text-[var(--muted-foreground)] mt-0.5 truncate">
+          Source: 2026-12-08_Validia_ja_Humana_yksiköt_kartalle.xlsx · Plotted by Municipality (Kunta) &amp; Wellbeing Services County (Hyvinvointialue)
+        </p>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <!-- Mobile Filter Toggle -->
+        <button id="mobileFilterBtn" type="button"
+          class="sm:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)]">
+          <span>Filters</span>
+          <span id="mobileFilterBadge" class="hidden px-1.5 py-0.5 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] text-xs">0</span>
+        </button>
+
+        <!-- View Switcher -->
+        <div class="inline-flex rounded-lg border border-[var(--border)] bg-[var(--background)] p-0.5 text-xs" role="tablist">
+          <button id="tabMap" type="button" role="tab" aria-selected="true"
+            class="px-3 py-1 rounded-md font-medium transition-colors bg-[var(--primary)] text-[var(--primary-foreground)]">
+            Map View
+          </button>
+          <button id="tabTable" type="button" role="tab" aria-selected="false"
+            class="px-3 py-1 rounded-md font-medium transition-colors text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+            Table View
+          </button>
+        </div>
+
+        <button id="exportCsvBtn" type="button" title="Download currently filtered units as CSV"
+          class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] transition-colors">
+          Export CSV
+        </button>
+      </div>
+    </div>
+
+    <!-- Filter Bar (collapsible on mobile) -->
+    <div id="filterPanel" class="hidden sm:flex flex-wrap items-center gap-2 mt-2.5 pt-2.5 border-t border-[var(--card-border)]">
+      <!-- Search -->
+      <div class="relative flex-1 min-w-[190px] max-w-xs">
+        <input id="searchInput" type="search" placeholder="Search unit, city, county, KEVA, VPL..."
+          class="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] placeholder:text-[var(--placeholder)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]" />
+        <svg class="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)] pointer-events-none" viewBox="0 0 20 20" fill="currentColor">
+          <path fill-rule="evenodd" d="M8.5 3.5a5 5 0 103.87 8.16l3.48 3.49a.75.75 0 101.06-1.06l-3.49-3.48A5 5 0 008.5 3.5zM5 8.5a3.5 3.5 0 117 0 3.5 3.5 0 01-7 0z" clip-rule="evenodd"/>
+        </svg>
+      </div>
+
+      <!-- Company Filter -->
+      <div class="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--background)] p-0.5 text-xs">
+        <button data-company="ALL" class="company-btn px-2.5 py-1 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">All Companies</button>
+        <button data-company="Humana" class="company-btn px-2.5 py-1 rounded-md font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] inline-flex items-center gap-1.5">
+          <span class="w-2.5 h-2.5 rounded-full inline-block" style="background:#2563eb"></span>Humana
+        </button>
+        <button data-company="Validia" class="company-btn px-2.5 py-1 rounded-md font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] inline-flex items-center gap-1.5">
+          <span class="w-2.5 h-2.5 inline-block rotate-45" style="background:#ea580c"></span>Validia
+        </button>
+      </div>
+
+      <!-- Business Area Multi-Select Pills -->
+      <div class="flex flex-wrap items-center gap-1.5 text-xs" id="businessFilterGroup">
+        <button data-biz="Lastensuojelu" class="biz-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium transition-all" data-active="true">
+          <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:#d97706"></span>
+          <span>Child Welfare</span>
+          <span class="text-[var(--muted-foreground)]">(Lastensuojelu)</span>
+        </button>
+        <button data-biz="Vammaiset" class="biz-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium transition-all" data-active="true">
+          <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:#0d9488"></span>
+          <span>Disability Care</span>
+          <span class="text-[var(--muted-foreground)]">(Vammaiset)</span>
+        </button>
+        <button data-biz="MT & Päihde" class="biz-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium transition-all" data-active="true">
+          <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:#e11d48"></span>
+          <span>Mental Health &amp; Substance</span>
+          <span class="text-[var(--muted-foreground)]">(MT &amp; Päihde)</span>
+        </button>
+      </div>
+
+      <!-- County Filter -->
+      <select id="hvaSelect" aria-label="Filter by Wellbeing Services County"
+        class="px-2.5 py-1.5 text-xs rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] max-w-[230px] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]">
+        <option value="ALL">All Wellbeing Counties (23)</option>
+      </select>
+
+      <!-- Sub-type Filter -->
+      <select id="subTypeSelect" aria-label="Filter by sub-category"
+        class="px-2.5 py-1.5 text-xs rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] max-w-[180px] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]">
+        <option value="ALL">All Sub-types</option>
+      </select>
+
+      <button id="resetFiltersBtn" type="button"
+        class="hidden px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)]">
+        Reset filters
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace: Map View -->
+  <main id="mapViewContainer" class="flex-1 min-h-0 flex flex-col lg:flex-row">
+    <!-- Left / Center: Interactive SVG Map -->
+    <section class="relative flex-1 min-w-0 min-h-[480px] lg:min-h-0 bg-[var(--content)] flex flex-col overflow-hidden">
+      <!-- Floating Top-Left Map Mode Controls -->
+      <div class="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-2 max-w-[calc(100%-24px)]">
+        <div class="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--card)] backdrop-blur-sm p-0.5 text-xs shadow-sm">
+          <button id="modeClusterBtn" type="button" class="px-2.5 py-1 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">
+            Municipality Clusters
+          </button>
+          <button id="modeUnitsBtn" type="button" class="px-2.5 py-1 rounded-md font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+            Individual Units
+          </button>
+        </div>
+
+        <div class="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--card)] backdrop-blur-sm p-0.5 text-xs shadow-sm">
+          <span class="px-2 text-[var(--muted-foreground)] hidden sm:inline">Color:</span>
+          <button id="colorBizBtn" type="button" class="px-2.5 py-1 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">
+            Business Type
+          </button>
+          <button id="colorCompanyBtn" type="button" class="px-2.5 py-1 rounded-md font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+            Company
+          </button>
+        </div>
+
+        <button id="choroplethToggleBtn" type="button" aria-pressed="false"
+          class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] backdrop-blur-sm text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] shadow-sm">
+          County Shading: Off
+        </button>
+      </div>
+
+      <!-- Floating Top-Right Quick KPI Summary -->
+      <div class="hidden xl:flex absolute top-3 right-3 z-10 items-center gap-2 bg-[var(--card)] backdrop-blur-sm border border-[var(--border)] rounded-lg px-3 py-1.5 text-xs shadow-sm">
+        <div><span class="text-[var(--muted-foreground)]">Units:</span> <strong id="kpiUnits" class="tabular-nums">164</strong></div>
+        <span class="text-[var(--border)]">|</span>
+        <div class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full" style="background:#2563eb"></span><span class="text-[var(--muted-foreground)]">Humana:</span> <strong id="kpiHumana" class="tabular-nums">96</strong></div>
+        <div class="inline-flex items-center gap-1"><span class="w-2 h-2 rotate-45" style="background:#ea580c"></span><span class="text-[var(--muted-foreground)]">Validia:</span> <strong id="kpiValidia" class="tabular-nums">68</strong></div>
+        <span class="text-[var(--border)]">|</span>
+        <div><span class="text-[var(--muted-foreground)]">Cities:</span> <strong id="kpiCities" class="tabular-nums">56</strong></div>
+        <span class="text-[var(--border)]">|</span>
+        <div><span class="text-[var(--muted-foreground)]">Places:</span> <strong id="kpiPlaces" class="tabular-nums">2,495</strong></div>
+      </div>
+
+      <!-- The SVG Map -->
+      <div id="mapWrapper" class="relative flex-1 w-full h-full overflow-hidden">
+        <svg id="finlandSvg" class="map-svg w-full h-full block" viewBox="0 0 664 1128" preserveAspectRatio="xMidYMid meet">
+          <g id="hvaLayer"></g>
+          <g id="kuntaHighlightLayer"></g>
+          <g id="labelLayer"></g>
+          <g id="markerLayer"></g>
+        </svg>
+
+        <!-- Hover Tooltip -->
+        <div id="mapTooltip" class="hidden pointer-events-none fixed z-50 max-w-[290px] rounded-xl border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] shadow-lg p-3 text-xs"></div>
+      </div>
+
+      <!-- Bottom-Left Legend + Quick Region Jump -->
+      <div class="absolute bottom-3 left-3 z-10 flex flex-col gap-2 max-w-[calc(100%-96px)]">
+        <!-- Legend Card -->
+        <div id="mapLegend" class="bg-[var(--card)] backdrop-blur-sm border border-[var(--border)] rounded-lg px-3 py-2 text-xs shadow-sm flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+        </div>
+
+        <!-- Quick Region Presets -->
+        <div class="flex flex-wrap items-center gap-1">
+          <button data-preset="all" class="preset-btn px-2 py-1 text-xs rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] font-medium shadow-sm">All Finland</button>
+          <button data-preset="capital" class="preset-btn px-2 py-1 text-xs rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] shadow-sm">Capital Region</button>
+          <button data-preset="turku" class="preset-btn px-2 py-1 text-xs rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] shadow-sm">Turku &amp; SW</button>
+          <button data-preset="tampere" class="preset-btn px-2 py-1 text-xs rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] shadow-sm">Tampere</button>
+          <button data-preset="central" class="preset-btn px-2 py-1 text-xs rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] shadow-sm">Central Finland</button>
+          <button data-preset="west_north" class="preset-btn px-2 py-1 text-xs rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] shadow-sm">Ostrobothnia &amp; Oulu</button>
+        </div>
+      </div>
+
+      <!-- Bottom-Right Zoom Controls -->
+      <div class="absolute bottom-3 right-3 z-10 flex flex-col gap-1 bg-[var(--card)] backdrop-blur-sm border border-[var(--border)] rounded-lg p-1 shadow-sm">
+        <button id="zoomInBtn" type="button" title="Zoom in" class="w-8 h-8 rounded-md hover:bg-[var(--secondary)] flex items-center justify-center text-sm font-semibold">+</button>
+        <button id="zoomOutBtn" type="button" title="Zoom out" class="w-8 h-8 rounded-md hover:bg-[var(--secondary)] flex items-center justify-center text-sm font-semibold">−</button>
+        <div class="h-px bg-[var(--border)] mx-1"></div>
+        <button id="zoomResetBtn" type="button" title="Reset map view" class="w-8 h-8 rounded-md hover:bg-[var(--secondary)] flex items-center justify-center text-xs font-medium">1:1</button>
+      </div>
+    </section>
+
+    <!-- Right-Hand Inspector Sidebar -->
+    <aside class="w-full lg:w-[400px] xl:w-[430px] shrink-0 bg-[var(--card)] border-t lg:border-t-0 lg:border-l border-[var(--border)] flex flex-col min-h-0">
+      <!-- Sidebar Context Header + Mini Stats -->
+      <div id="sidebarHeader" class="shrink-0 p-3.5 border-b border-[var(--card-border)] space-y-2.5">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <h2 id="sidebarTitle" class="text-sm font-semibold truncate">All Filtered Units</h2>
+            <p id="sidebarSubtitle" class="text-xs text-[var(--muted-foreground)] mt-0.5">Click a municipality, county, or unit pin on the map to inspect</p>
+          </div>
+          <button id="clearSelectionBtn" type="button" class="hidden shrink-0 px-2 py-1 text-xs rounded-md border border-[var(--border)] hover:bg-[var(--secondary)]">
+            Show All
+          </button>
+        </div>
+
+        <!-- Dynamic Summary Breakdown Bars -->
+        <div id="sidebarSummary" class="grid grid-cols-2 gap-2 text-xs">
+          <div class="p-2 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+            <div class="flex items-center justify-between text-[var(--muted-foreground)]">
+              <span>Units / Places</span>
+              <span id="sumCities" class="tabular-nums">56 cities</span>
+            </div>
+            <div class="mt-1 flex items-baseline gap-1.5">
+              <span id="sumUnits" class="text-base font-semibold tabular-nums">164</span>
+              <span class="text-[var(--muted-foreground)]">units ·</span>
+              <span id="sumPlaces" class="font-medium tabular-nums">2,495</span>
+              <span class="text-[var(--muted-foreground)]">places</span>
+            </div>
+          </div>
+          <div class="p-2 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+            <div class="flex items-center justify-between text-[var(--muted-foreground)]">
+              <span>Humana vs Validia</span>
+              <span id="sumSplitPct" class="tabular-nums">59% / 41%</span>
+            </div>
+            <div class="mt-1.5 flex items-center gap-2 text-xs font-medium tabular-nums">
+              <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full" style="background:#2563eb"></span><span id="sumHumana">96</span></span>
+              <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rotate-45" style="background:#ea580c"></span><span id="sumValidia">68</span></span>
+            </div>
+            <div class="mt-1.5 h-1.5 rounded-full overflow-hidden flex bg-[var(--secondary)]">
+              <div id="barHumana" style="width:58.5%;background:#2563eb"></div>
+              <div id="barValidia" style="width:41.5%;background:#ea580c"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Business Area Mini Chips -->
+        <div id="sidebarBizStrip" class="flex flex-wrap items-center gap-1.5 text-xs"></div>
+      </div>
+
+      <!-- Selected Unit Spotlight (shown when an individual unit is picked) -->
+      <div id="unitSpotlight" class="hidden shrink-0 p-3.5 bg-[var(--background)] border-b border-[var(--border)]"></div>
+
+      <!-- Scrollable Unit List -->
+      <div id="unitListContainer" class="flex-1 min-h-0 overflow-y-auto custom-scroll divide-y divide-[var(--card-border)] max-h-[520px] lg:max-h-none"></div>
+
+      <!-- Footer Note on Location Granularity -->
+      <div class="shrink-0 px-3.5 py-2 border-t border-[var(--card-border)] bg-[var(--background)] text-xs text-[var(--muted-foreground)] flex items-center justify-between gap-2">
+        <span>Map boundaries: Statistics Finland 2026 (HVA &amp; Kunta). Source workbook lists municipalities rather than street addresses.</span>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Table View Container -->
+  <main id="tableViewContainer" class="hidden flex-1 min-h-0 flex-col bg-[var(--background)] p-3 sm:p-5 overflow-hidden">
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl flex-1 min-h-0 flex flex-col overflow-hidden">
+      <div class="px-4 py-2.5 border-b border-[var(--card-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div>
+          <strong id="tableCountLabel">164 units</strong>
+          <span class="text-[var(--muted-foreground)]"> · Click any row to locate on the map · Click column headers to sort</span>
+        </div>
+        <button id="exportCsvBtnTable" type="button"
+          class="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] font-medium">
+          Export Filtered CSV
+        </button>
+      </div>
+      <div class="flex-1 min-h-0 overflow-auto custom-scroll">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead class="sticky top-0 z-10 bg-[var(--card)] border-b border-[var(--border)] text-[var(--muted-foreground)]">
+            <tr>
+              <th data-sort="company" class="sort-th px-3 py-2.5 font-medium cursor-pointer hover:text-[var(--foreground)] whitespace-nowrap">Company</th>
+              <th data-sort="unit" class="sort-th px-3 py-2.5 font-medium cursor-pointer hover:text-[var(--foreground)] whitespace-nowrap">Unit Name (Yksikkö)</th>
+              <th data-sort="sheet" class="sort-th px-3 py-2.5 font-medium cursor-pointer hover:text-[var(--foreground)] whitespace-nowrap">Business Area</th>
+              <th data-sort="subType" class="sort-th px-3 py-2.5 font-medium cursor-pointer hover:text-[var(--foreground)] whitespace-nowrap">Sub-type</th>
+              <th data-sort="serviceLevel" class="sort-th px-3 py-2.5 font-medium cursor-pointer hover:text-[var(--foreground)] whitespace-nowrap">Service Form / Level</th>
+              <th data-sort="municipality" class="sort-th px-3 py-2.5 font-medium cursor-pointer hover:text-[var(--foreground)] whitespace-nowrap">Municipality (Kunta)</th>
+              <th data-sort="hva" class="sort-th px-3 py-2.5 font-medium cursor-pointer hover:text-[var(--foreground)] whitespace-nowrap">Wellbeing County</th>
+              <th data-sort="publicPlaces" class="sort-th px-3 py-2.5 font-medium cursor-pointer hover:text-[var(--foreground)] whitespace-nowrap text-right">Public Places</th>
+              <th data-sort="usablePlaces" class="sort-th px-3 py-2.5 font-medium cursor-pointer hover:text-[var(--foreground)] whitespace-nowrap text-right">Usable (2.10.26)</th>
+              <th data-sort="notes" class="sort-th px-3 py-2.5 font-medium cursor-pointer hover:text-[var(--foreground)] whitespace-nowrap">Notes</th>
+            </tr>
+          </thead>
+          <tbody id="tableBody" class="divide-y divide-[var(--card-border)]"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const MAP_DATA = {"viewBox":[0,0,664,1128],"hvas":[{"code":"01","name":"Itä-Uudenmaan hyvinvointialue","nameEn":"East Uusimaa wellbeing services county","cx":358.8,"cy":1037.3,"bb":[320.0,1010.1,394.9,1069.9],"d":"M391.7,1054.2L393.9,1054.2L394,1051.7L388.9,1049.7L388.3,1051.5L389.3,1053.1ZM378.1,1057.9L380.4,1057.9L380.9,1057.2L379.1,1053.9L377.5,1053.7L376.2,1056.4ZM372.4,1061.9L375.1,1061.1L374.8,1058.9L373.9,1058.2L372.1,1058.4L370.2,1059.8ZM354.3,1063.5L356.1,1063.3L358.4,1060.9L359.5,1060.9L361.1,1063.1L361.8,1063L360.7,1057.2L361.8,1054.9L363.4,1055.9L364.4,1060.9L366.5,1060.8L367.1,1060.1L366.5,1055.9L367.5,1055.1L369.8,1056.5L372.5,1055.5L372.4,1054.1L369.5,1050.6L368.3,1046.7L365.2,1041.5L365.9,1039.6L374.6,1047.6L376.9,1051.8L377.9,1052L379.8,1048.8L380.2,1045.1L381.3,1043.8L383,1044.1L385.6,1048.2L387.2,1048.2L391.8,1044.1L389.8,1038.3L393.1,1034.6L392.6,1032.7L394.9,1031.7L394.7,1029.6L390.5,1022.8L384.7,1020.4L382.4,1011.1L377.7,1010.1L377.9,1014.5L372.4,1017.6L368.3,1014.3L363.4,1015.4L362.5,1012.2L353.7,1015L346.6,1018.7L341.9,1015.2L339.4,1016.4L337,1019.4L337.8,1022.2L341.5,1028.3L340.7,1030.7L336.2,1032.2L336.8,1038.4L340.3,1041.6L340.8,1043.1L338.2,1045.1L333.1,1046.4L326.1,1036.2L323.3,1035.6L323.7,1040.4L323,1051.4L320,1054.3L322.7,1056.2L323.7,1058.9L328,1057.7L326.4,1062.6L333,1060.9L339.9,1061.4L342.6,1058.6L343.5,1054.3L346.8,1053.8L348.7,1054.5L350.7,1060.2ZM332.5,1065.9L335,1065.6L336.3,1064.6L336.6,1063.1L335.7,1062.4L331.7,1063L330.3,1064.5ZM346.6,1068.6L348.2,1068.6L348.7,1067.8L349.6,1063.9L346.7,1057.4L345.8,1057.2L345.1,1060.6ZM361.9,1069.7L363.4,1069.1L364.1,1067.9L363.3,1065.4L361.1,1064.7L358,1065.9L357,1068.7L358.2,1069.6ZM341.5,1069.9L343,1069.5L343.6,1067.8L343.6,1064.1L342.7,1063.1L341.1,1063.8L340.4,1066.5Z"},{"code":"02","name":"Keski-Uudenmaan hyvinvointialue","nameEn":"Central Uusimaa wellbeing services county","cx":316.8,"cy":1029.7,"bb":[289.6,1000.3,341.9,1053.6],"d":"M311.5,1053.6L315.9,1052.7L317,1049.2L316.9,1043.9L323.5,1042.5L323.3,1035.6L326.1,1036.2L333.1,1046.4L338.2,1045.1L340.8,1043.1L340.3,1041.6L336.8,1038.4L336.2,1032.2L340.7,1030.7L341.5,1028.3L337.8,1022.2L337,1019.4L339.4,1016.4L341.9,1015.2L341.1,1009L337.7,1005.4L335,1009.8L330.6,1009.8L326.3,1000.3L321.2,1002.6L323.3,1006.9L318.2,1012.4L322.7,1013.4L320.8,1019.1L316.8,1016.5L306.4,1018.2L301.4,1020L295.1,1017.7L292.4,1021.3L292.8,1026.2L296.2,1033.6L289.6,1037.6L294.5,1050.2L300.8,1052.3L307.3,1046.2Z"},{"code":"03","name":"Länsi-Uudenmaan hyvinvointialue","nameEn":"West Uusimaa wellbeing services county","cx":259.2,"cy":1063.0,"bb":[199.3,1018.0,304.8,1104.0],"d":"M255.2,1092.1L260.9,1089.3L261.9,1087.2L257.9,1086.2L254.9,1087.8L252.8,1091ZM226.6,1100.3L228.9,1100.3L232.6,1098.4L233.8,1097.1L233.6,1096L227.6,1097.2L225.6,1099.2ZM203.1,1104L207.9,1102.3L218,1101.4L222.3,1097.8L224.1,1092.6L226.3,1091.6L228.1,1091.6L232.1,1094.2L237.7,1093.3L242.2,1093.5L243.7,1092.1L242.9,1089.7L243.7,1088.4L248.8,1088.8L261.9,1082.9L271.5,1082.7L279.4,1079.2L279.9,1081L278.7,1083.4L279.2,1085.4L280.6,1085.2L283.3,1083.1L285.3,1084.1L284.9,1085.6L281.5,1089.1L281.8,1090.8L285.6,1088.7L293.7,1078.7L293.7,1072.4L294.7,1072.3L296.4,1074.3L304.6,1071.6L304.8,1061.7L302.3,1062.9L300.8,1052.3L294.5,1050.2L289.6,1037.6L296.2,1033.6L292.8,1026.2L291.2,1028.9L284.6,1029.4L283.8,1024.8L281,1023L277.5,1027.8L275.2,1022.1L265.5,1019.1L261.6,1019.4L257.9,1018L258.8,1022.6L254.6,1027.7L255.8,1032.9L248.7,1034.4L248.6,1037.9L250.9,1038.8L250.9,1045.3L247.3,1047.2L247.4,1051.4L239.5,1058.4L241,1065.3L237.5,1064.3L227.2,1069.3L224.4,1065L215.6,1073.9L209.5,1073.9L207.5,1080.2L207.8,1084.2L207.3,1084.9L203.1,1084.6L200,1083.6L199.3,1087.3L203.1,1092.2L209.6,1092.3L211,1090.6L211,1086.5L211.8,1084.9L212.8,1084.5L214,1086L214.3,1088L212.9,1094.4L211.3,1095.7L201.5,1099.6L200,1101.2L201.1,1103.7Z"},{"code":"04","name":"Vantaan ja Keravan hyvinvointialue","nameEn":"Vantaa and Kerava wellbeing services county","cx":313.0,"cy":1054.1,"bb":[300.8,1042.5,323.7,1063.9],"d":"M320.7,1063.9L322,1062.8L321.2,1060.5L323.7,1058.9L322.7,1056.2L320,1054.3L323,1051.4L323.5,1042.5L316.9,1043.9L317,1049.2L315.9,1052.7L311.5,1053.6L307.3,1046.2L300.8,1052.3L302.3,1062.9L314.8,1058.3L318.4,1061L317.9,1063.3Z"},{"code":"05","name":"Varsinais-Suomen hyvinvointialue","nameEn":"Southwest Finland wellbeing services county","cx":191.9,"cy":1016.4,"bb":[114.9,962.9,258.8,1098.8],"d":"M122.5,1015.6L124,1015.6L124.9,1013.9L121.9,1007.4L119.5,1010L120.9,1014ZM122.2,1025.3L124.1,1024.5L123.8,1021.9L119.9,1015.7L118.9,1016.8L119.9,1023.6ZM129.3,1027.4L131.6,1026.7L132.5,1023.2L129.4,1017.9L127,1016.4L125.6,1017.9L125,1020.1L125.4,1022.5ZM115.9,1035.5L117.1,1035.3L118.1,1032.9L118.1,1030.9L117.1,1029.9L116.1,1030.2L115,1032.2ZM135,1036.5L137.1,1036.3L138.7,1035.1L140.1,1032.5L139.4,1029.9L134.6,1033.2ZM126.4,1038.3L128.1,1036.8L128.6,1035.1L128.1,1032L127.4,1031.4L125.7,1031.8L124.6,1033.3ZM123.4,1041L124.3,1039.3L123,1036.9L121.9,1036L120.4,1036.4L119.3,1038.5L120,1040.3ZM143,1044.7L145.7,1044.4L146.4,1042L144.1,1039.3L140.4,1038.7L140.1,1041.4ZM154.3,1049.2L157.4,1047L158.6,1042.6L158.1,1039.6L151.8,1030.1L149.5,1029L148.2,1029.9L147.5,1033.9L149.7,1039.3L153.3,1042.5L152.2,1047.2L152.9,1048.8ZM125.7,1052.8L128.5,1050L127.9,1046.9L126.6,1046.9L124.5,1048.8L123.2,1051.4L123.8,1052.5ZM134.1,1056.4L136.5,1056.4L138.2,1054.1L138,1052.6L134.5,1047.5L132.5,1049L132.9,1055.6ZM124.4,1059.2L128.1,1058.3L128.8,1056.7L128.5,1053.2L123.4,1053.5L120.9,1051.7L119.4,1051.7L118.5,1052.8L118.2,1057.2ZM168.9,1060.4L171.3,1060.3L176.5,1055.8L182.6,1048.5L183,1047.6L182.2,1046.4L178.1,1044.7L172.6,1047L168.6,1047L164.8,1046L163.1,1046.7L162.5,1051.2L163.7,1053.7L167,1055.2L167.2,1059.5ZM155.8,1063.7L159.1,1063.7L160.4,1062.7L161.9,1060.1L162,1058.4L160.9,1057.6L159.5,1057.8L155.4,1060L154.5,1062.5ZM142.1,1066.8L144.1,1066.8L147.2,1062.9L151.2,1061L152.3,1058.9L150.3,1057.5L147.9,1057.1L143.6,1057.5L142.6,1059.2L141.5,1065.5ZM131.5,1067.3L136,1066.8L137.4,1065.4L139.2,1059L138.5,1057.4L134.5,1058.6L131,1061.7L129.7,1065.4ZM155.1,1068.7L156.8,1067L152.2,1064.1L150.1,1064L146.8,1066L148.3,1068.2ZM168.7,1068.8L171.4,1067.1L173.7,1064.3L173.4,1061.9L169.2,1062.4L166.7,1064.7L165.4,1066.8L166.7,1068.7ZM209.5,1073.9L215.6,1073.9L224.4,1065L227.2,1069.3L237.5,1064.3L241,1065.3L239.5,1058.4L247.4,1051.4L247.3,1047.2L250.9,1045.3L250.9,1038.8L248.6,1037.9L248.7,1034.4L255.8,1032.9L254.6,1027.7L258.8,1022.6L257.9,1018L246.8,1016.7L237.8,1007L233,1007.2L226,1009.8L220.1,1002.8L224.3,997.6L219.9,996.1L219.8,991.2L226.6,991L228.4,984.2L221.4,975.7L212.2,973.9L205.2,967.3L204.1,978.6L189,979.4L192,983.6L175.3,983.7L169.6,989.1L168.2,985.6L160.8,985.4L159.7,977.3L151.2,970.5L145.3,974L143.5,968L139.7,971L135,971L129.5,962.9L128.2,963.3L127.4,965.2L129.3,971.5L132.4,975.9L132.7,977.7L131.9,978.3L131.2,977.6L127.9,972.4L125.6,971.8L124,973L126,976.4L126,978.1L125.3,979.1L121.6,979.2L120.9,979.9L122.5,982.4L126.7,984.7L126.6,986.2L125.5,986.7L124.6,988.6L125.7,996.3L127.1,1000L127.1,1005.7L131.3,1015.3L135.9,1019.7L137.7,1025.5L140.4,1025.8L141.5,1025.1L142.7,1018.2L146.3,1015.5L150,1014.2L150.9,1014.9L150.4,1019.7L149,1021.5L146.6,1020.9L145.5,1022.1L144.3,1023.6L143.4,1027.9L144.5,1028.2L147.2,1026.8L150.1,1027.2L156.1,1025.7L157.2,1026.3L158.4,1027.1L159.8,1030.5L159.2,1031.2L156.4,1030.8L155.8,1032.4L156.4,1033.5L158.5,1035.4L159.8,1035.5L162.1,1033.5L163,1033.9L163.9,1035.3L163.1,1041.5L167.7,1043.7L169.7,1044.3L176.1,1042.1L185.4,1041.8L186.7,1042.9L186.4,1045.6L182.3,1054.2L186.9,1054.4L190.4,1056.7L196.9,1055.5L210.4,1045.9L211.7,1046.7L211.8,1048.7L210.6,1051.6L203.7,1061.2L202.2,1065L202.5,1067L206.9,1070.4L208.8,1070.8ZM203.5,1075.2L206.4,1074.2L205.8,1071.2L204.1,1071.3L202.5,1072.5L202,1073.6ZM201,1082.2L203.9,1080.4L203.8,1078.2L201.8,1075.8L199.4,1077.4L198.6,1079.1L199.3,1081.4ZM191.8,1083.1L195,1081.1L195,1078.1L200.5,1070.6L198.5,1064.8L202.2,1058.6L202.2,1057.4L184.8,1061.2L182.5,1061.2L180.4,1059.5L177.6,1064.9L179.3,1066.6L179.1,1069.9L175.2,1072.8L173.5,1075.1L173.2,1078.8L174.9,1082L177.9,1082.9L183.5,1081.3L185.5,1081.4L189.2,1082.9ZM143.5,1089.1L144.3,1087.5L144.5,1083.4L142.2,1082.1L140,1085.5L140.6,1088L141.6,1089ZM173,1090.5L176.1,1090.1L176.8,1089.2L176.7,1086.7L175.2,1084.6L173.9,1084.6L172.2,1086L171.5,1088.1ZM187.8,1090.6L189.3,1089.6L188.4,1087.2L186.7,1085.7L182.7,1085.1L181.8,1086.1L183,1089.1L184.8,1090.2ZM174.6,1098.5L177.6,1098.4L179.5,1097.6L181.9,1095.6L182.2,1093.9L181.2,1093.2L176.6,1094.2L174.1,1096.9ZM131.3,1098.8L134.5,1097.4L135.7,1096L135,1094.3L132.7,1094.3L130.1,1095.6L129.1,1097.9Z"},{"code":"06","name":"Satakunnan hyvinvointialue","nameEn":"Satakunta wellbeing services county","cx":174.1,"cy":920.0,"bb":[129.5,839.0,214.4,989.1],"d":"M138.9,909.4L141.6,909.2L143.6,908L142.8,905.1L139.7,901.1L138.8,901.7L138.4,905.1L136.8,906.1ZM131.6,954.3L133.3,953.4L133.6,952.3L133.8,950.3L132.1,949.1L130.2,951ZM169.6,989.1L175.3,983.7L192,983.6L189,979.4L204.1,978.6L205.2,967.3L212.2,973.9L213.8,970.2L210.6,963.3L211.6,956.7L207.8,953.2L197.2,951.4L193.4,942.2L194.6,935.3L188.2,925.1L202.2,914.3L204,909.7L200.4,904L202.7,903.5L203,899.8L207.8,898.2L210.3,892L208.7,886.1L206.5,881.7L196.4,871.7L209.6,866L209.8,856.1L214.4,854.5L213.5,844L202.1,839L198,849.4L194.3,850.4L187.1,860L181.1,859.5L176.1,866.7L169.1,871.7L158.2,867L153.2,866.2L142.2,866.3L137.1,870.4L138.3,873.6L140,874.1L141.4,876.1L143,883.6L144.6,885.2L145,887L141.5,887.2L140.6,888.3L144.3,893.2L145.5,896.2L145.4,903L149.7,913.3L147.4,913.1L143.7,909.9L142.6,910L141.9,910.9L143.6,917.1L146,918.6L146.5,919.9L144.6,920.3L141.5,918.3L140,918.4L139.5,919.2L140.3,921.2L144.9,924.6L145.2,926.2L139.1,926.2L138.7,927.9L141.7,935.3L141.6,939L140,942.8L141,946.7L139.2,947.3L138,946.5L136.3,946.8L134.4,961.1L133,963.6L131.2,963.8L129.5,962.9L135,971L139.7,971L143.5,968L145.3,974L151.2,970.5L159.7,977.3L160.8,985.4L168.2,985.6Z"},{"code":"07","name":"Kanta-Hämeen hyvinvointialue","nameEn":"Kanta-Häme wellbeing services county","cx":281.2,"cy":990.4,"bb":[219.8,948.8,329.9,1029.4],"d":"M284.6,1029.4L291.2,1028.9L292.8,1026.2L292.4,1021.3L295.1,1017.7L301.4,1020L306.4,1018.2L316.8,1016.5L320.8,1019.1L322.7,1013.4L318.2,1012.4L323.3,1006.9L321.2,1002.6L320.6,991.9L317.2,990.9L317.6,980L324,976.8L328.7,971.5L329.9,964L327.1,958.1L318.3,957.3L312.7,948.8L308.1,953.8L303.4,949.3L302.1,954L295.4,950.4L281.3,957.3L280.9,961.7L277.5,965.8L252.6,974.6L257.3,983.9L256.3,987.3L250.1,979.6L241.7,981L237.6,983.8L232.2,978.1L227,977.4L223.6,979L228.4,984.2L226.6,991L219.8,991.2L219.9,996.1L224.3,997.6L220.1,1002.8L226,1009.8L233,1007.2L237.8,1007L246.8,1016.7L257.9,1018L261.6,1019.4L265.5,1019.1L275.2,1022.1L277.5,1027.8L281,1023L283.8,1024.8Z"},{"code":"08","name":"Pirkanmaan hyvinvointialue","nameEn":"Pirkanmaa wellbeing services county","cx":256.5,"cy":908.2,"bb":[188.2,823.2,345.3,987.3],"d":"M256.3,987.3L257.3,983.9L252.6,974.6L277.5,965.8L280.9,961.7L281.3,957.3L295.4,950.4L302.1,954L303.4,949.3L308.1,953.8L312.7,948.8L310.5,932.8L316,935.6L339.7,932.4L343.1,918.6L343.4,912.5L345.3,901.7L339.1,904.1L337,908.5L319.3,901.4L314,908.5L316.1,916.6L308.7,913.3L305,909.6L304.7,903.7L309.6,901.7L302.2,891.6L295.3,886.4L300.4,877.8L306,874.8L298.2,857.3L295.2,856L291.5,860.6L287,858.8L281.3,849.6L275,846.8L272.1,837.5L267.8,834.4L266.4,827L264,823.2L255.2,831.8L247.4,830.8L245.3,833.7L239.3,829.2L232.9,838.5L221.7,842.6L213.5,844L214.4,854.5L209.8,856.1L209.6,866L196.4,871.7L206.5,881.7L208.7,886.1L210.3,892L207.8,898.2L203,899.8L202.7,903.5L200.4,904L204,909.7L202.2,914.3L188.2,925.1L194.6,935.3L193.4,942.2L197.2,951.4L207.8,953.2L211.6,956.7L210.6,963.3L213.8,970.2L212.2,973.9L221.4,975.7L223.6,979L227,977.4L232.2,978.1L237.6,983.8L241.7,981L250.1,979.6Z"},{"code":"09","name":"Päijät-Hämeen hyvinvointialue","nameEn":"Päijät-Häme wellbeing services county","cx":355.5,"cy":964.8,"bb":[310.5,899.7,395.1,1018.7],"d":"M346.6,1018.7L353.7,1015L362.5,1012.2L363.4,1015.4L368.3,1014.3L372.4,1017.6L377.9,1014.5L377.7,1010.1L382.4,1011.1L386.2,1009.9L386.5,1005.2L393.4,1001.5L395.1,997L393.2,983.7L387.1,981.7L385,984.6L380.9,983.4L381.1,977.2L383.3,973.4L379.5,970.8L387.2,964.8L389.3,958.1L393.8,955.7L392.3,950.6L388.1,950.7L384,945.5L381.4,939.6L382.2,927.9L384.1,920.4L382.6,915.3L378,915.9L375.2,919.1L371.1,906.5L367.5,905.5L364.6,901.2L360.8,899.7L356.9,911.9L352.9,908.7L348.7,912.2L343.4,912.5L343.1,918.6L339.7,932.4L316,935.6L310.5,932.8L312.7,948.8L314.5,952.2L318.3,957.3L327.1,958.1L329.9,964L328.7,971.5L324,976.8L317.6,980L317.2,990.9L320.6,991.9L321.2,1002.6L326.3,1000.3L330.6,1009.8L335,1009.8L337.7,1005.4L341.1,1009L341.9,1015.2Z"},{"code":"10","name":"Kymenlaakson hyvinvointialue","nameEn":"Kymenlaakso wellbeing services county","cx":417.4,"cy":1005.0,"bb":[379.5,954.4,469.9,1061.6],"d":"M414.4,1045.1L417.7,1043.3L417.5,1039.1L418.5,1035.6L421.5,1032.9L423.9,1032.3L426.7,1034.1L439.3,1036.7L441.1,1040.5L442.6,1041.1L446.6,1037.1L448.8,1038.2L454.2,1038.2L462.6,1030.8L462.1,1029L469.9,1019.4L465.2,1016.5L462.5,1009.3L459.5,1008.9L456.1,1009.6L455.4,1006.2L449.8,1005.2L444.6,1005.9L435.2,996.4L429.5,994.9L425.5,989.9L431,987.6L425.8,983.7L426.3,978.2L430.2,975.3L429,967.6L420.1,968.7L414.1,965.5L414.5,961L411,954.8L401.3,962.9L401.8,959L399.9,954.4L393.8,955.7L389.3,958.1L387.2,964.8L379.5,970.8L383.3,973.4L381.1,977.2L380.9,983.4L385,984.6L387.1,981.7L393.2,983.7L395.1,997L393.4,1001.5L386.5,1005.2L386.2,1009.9L382.4,1011.1L384.7,1020.4L390.5,1022.8L394.7,1029.6L394.9,1031.7L392.6,1032.7L393.1,1034.6L389.8,1038.3L391.8,1044.1L393.5,1043.2L397.1,1042.9L399,1041.4L400.1,1041.4L402.6,1043.3L405.1,1043.3L408.5,1040.8L412.4,1044.5ZM397.5,1049.6L401.7,1046.4L401.6,1045L400.4,1044.1L398.4,1044.2L394.8,1047.9ZM422.8,1050.4L423.6,1049.3L422.7,1042.5L421.4,1042L420.3,1047.2L421.1,1049.9ZM407.5,1054.4L408.9,1054.3L409.7,1052.6L407.7,1049.9L405.2,1052.5ZM428.2,1061.6L431.6,1060.2L431.3,1058.9L428,1057.5L426.9,1058.2L426,1060.5L426.6,1061.5Z"},{"code":"11","name":"Etelä-Karjalan hyvinvointialue","nameEn":"South Karelia wellbeing services county","cx":488.4,"cy":962.8,"bb":[425.5,891.0,575.4,1019.4],"d":"M469.9,1019.4L477.2,1011.7L479.2,1007.6L481.5,1007.1L496.8,988.4L503.5,989.1L504.9,985.9L506.3,979L510.8,973.7L511.4,970.7L514.7,968.4L518.4,967.3L519.8,964.9L532.6,954.3L536.3,946L545,933.7L544.5,930.5L549.3,929.9L556.5,921.1L557.1,918.2L559.7,914.6L560,912.6L570.5,900.4L571.9,894.7L575.4,891L572.3,891.1L546.7,906L545.9,910.1L539.2,913.5L534.8,918.5L532.4,923.9L509.9,927L509,933.1L496.5,933.6L491.2,930L490.6,935.8L482,944.1L465.8,947.5L458.7,946.3L456.8,949.8L451.3,948.3L448.6,951.8L447.9,956.9L440.4,956L436.7,966.4L429,967.6L430.2,975.3L426.3,978.2L425.8,983.7L431,987.6L425.5,989.9L429.5,994.9L435.2,996.4L444.6,1005.9L449.8,1005.2L455.4,1006.2L456.1,1009.6L459.5,1008.9L462.5,1009.3L465.2,1016.5Z"},{"code":"12","name":"Etelä-Savon hyvinvointialue","nameEn":"South Savo wellbeing services county","cx":457.5,"cy":896.6,"bb":[380.0,825.9,553.0,968.7],"d":"M420.1,968.7L436.7,966.4L440.4,956L447.9,956.9L448.6,951.8L451.3,948.3L456.8,949.8L458.7,946.3L465.8,947.5L482,944.1L490.6,935.8L491.2,930L496.5,933.6L509,933.1L509.9,927L532.4,923.9L534.8,918.5L539.2,913.5L545.9,910.1L546.7,906L552.3,898.5L553,890.7L548.7,885.7L550.7,878.9L541.5,870.9L538.4,860.2L538.2,852L532.6,844.1L531.1,836.4L527.8,833.2L524.7,836.6L525,842.4L517,843.1L513.6,850.2L504.7,847.8L505.8,855.6L500,853.7L497.5,862.4L492.7,857.1L470.2,853.9L470.8,857.1L469.2,860.8L472,866.5L464.4,870.2L465.4,872.7L461.5,874.7L461.8,878.2L458,880.3L450.9,876.1L449.7,863.2L446.5,863.5L444.7,850.8L449.6,849.2L452.5,839.5L438.5,825.9L435.3,826L429.5,828.5L427.9,830.5L424.2,828L416.1,828.9L412.7,827.9L408.3,831.8L404.3,831.4L402.9,836.5L407.6,841.8L402.3,843.1L403,846.7L400.4,849.9L399.5,856.2L396.1,851.1L390.8,855.9L384.8,857.9L380,866.5L389.5,881.9L385.2,885.3L384.9,891.7L387.6,891.4L388.1,894.5L386.9,899.3L391.2,902.8L394.8,910.3L394.2,918.5L387.3,915.2L384.1,920.4L382.2,927.9L381.4,939.6L384,945.5L388.1,950.7L392.3,950.6L393.8,955.7L399.9,954.4L401.8,959L401.3,962.9L411,954.8L414.5,961L414.1,965.5Z"},{"code":"13","name":"Pohjois-Savon hyvinvointialue","nameEn":"North Savo wellbeing services county","cx":442.2,"cy":761.1,"bb":[372.4,664.1,519.8,880.3],"d":"M458,880.3L461.8,878.2L461.5,874.7L465.4,872.7L464.4,870.2L472,866.5L469.2,860.8L470.8,857.1L470.2,853.9L492.7,857.1L497.5,862.4L500,853.7L495.4,847.2L489.2,845L489.1,841.9L483.1,841.1L479.5,833.8L481.4,828.6L486.1,829.7L486.8,819.4L492.7,820.4L490,816.8L497,815.4L498.9,808.8L501.2,804.8L497.6,799.6L501.6,796.4L502.8,792.3L505,790L511.9,796L513.6,793L519.8,788.3L513.6,781.6L513.3,776.5L517.7,773.4L507.7,766.3L499.6,753.2L495.3,751.1L501,739.6L501.9,731.5L497.4,727.9L494.1,717L497.1,713.3L494.2,711.9L493.3,701.9L491.2,698.7L487,699L482.1,693.2L478.3,702.4L473.3,697.6L461.7,684.1L443.7,672.5L439.4,673.8L424.1,669L412.6,664.1L398.1,671.8L383.3,684.6L385.2,711.1L380.7,713.2L379.1,722.6L379.6,727L374.5,735.8L377.2,738.5L378.6,757.8L381.2,763.9L386.6,769.7L381.3,770.7L386.5,775.2L383.5,781.3L381.1,778.2L376.4,778.3L372.4,780L373.6,785L378.3,786.8L377.6,789.5L387.4,800.1L391.8,795.8L399,814.7L393.3,822.9L400.6,831.6L408.3,831.8L412.7,827.9L416.1,828.9L424.2,828L427.9,830.5L429.5,828.5L435.3,826L438.5,825.9L452.5,839.5L449.6,849.2L444.7,850.8L446.5,863.5L449.7,863.2L450.9,876.1Z"},{"code":"14","name":"Pohjois-Karjalan hyvinvointialue","nameEn":"North Karelia wellbeing services county","cx":557.1,"cy":782.7,"bb":[479.5,678.2,639.3,906.0],"d":"M546.7,906L572.3,891.1L575.4,891L581.4,882.1L582.7,881.9L583.3,880.8L582.8,878.8L585,877L589.3,871.2L596.5,859.3L598,855.8L597.5,854.3L598.8,852.1L601.9,851.9L606,845.1L610.3,840.6L612.3,841L613.1,838.6L612.1,838.1L620.9,826L622.1,825.6L622.8,820.5L624.6,819.8L629.6,804.2L630.9,803.4L631,799.1L633.1,788.9L639.3,775.4L634.6,766.4L632,765.6L632.5,763.6L630.6,761.7L628.7,761.2L627.3,758.9L622.8,755.5L620.5,743.8L616.7,741.4L615.3,739.3L609.5,735.6L607.5,735.2L605.1,730.3L601,729.2L597.8,725.5L583.1,719.8L578,711.8L571.8,708L571,705.6L557.5,690.4L553,691.5L548.6,696.5L545.9,691.9L543.4,678.2L506.5,684L488.4,679.6L482.1,693.2L487,699L491.2,698.7L493.3,701.9L494.2,711.9L497.1,713.3L494.1,717L497.4,727.9L501.9,731.5L501,739.6L495.3,751.1L499.6,753.2L507.7,766.3L517.7,773.4L513.3,776.5L513.6,781.6L519.8,788.3L513.6,793L511.9,796L505,790L502.8,792.3L501.6,796.4L497.6,799.6L501.2,804.8L498.9,808.8L497,815.4L490,816.8L492.7,820.4L486.8,819.4L486.1,829.7L481.4,828.6L479.5,833.8L483.1,841.1L489.1,841.9L489.2,845L495.4,847.2L500,853.7L505.8,855.6L504.7,847.8L513.6,850.2L517,843.1L525,842.4L524.7,836.6L527.8,833.2L531.1,836.4L532.6,844.1L538.2,852L538.4,860.2L541.5,870.9L550.7,878.9L548.7,885.7L553,890.7L552.3,898.5Z"},{"code":"15","name":"Keski-Suomen hyvinvointialue","nameEn":"Central Finland wellbeing services county","cx":342.2,"cy":819.4,"bb":[272.1,708.0,407.6,920.4],"d":"M384.1,920.4L387.3,915.2L394.2,918.5L394.8,910.3L391.2,902.8L386.9,899.3L388.1,894.5L387.6,891.4L384.9,891.7L385.2,885.3L389.5,881.9L380,866.5L384.8,857.9L390.8,855.9L396.1,851.1L399.5,856.2L400.4,849.9L403,846.7L402.3,843.1L407.6,841.8L402.9,836.5L404.3,831.4L400.6,831.6L393.3,822.9L399,814.7L391.8,795.8L387.4,800.1L377.6,789.5L378.3,786.8L373.6,785L372.4,780L376.4,778.3L381.1,778.2L383.5,781.3L386.5,775.2L381.3,770.7L386.6,769.7L381.2,763.9L378.6,757.8L377.2,738.5L374.5,735.8L379.6,727L379.2,725.3L371,727.9L366.2,726.7L360.7,719.7L347,716.5L336.1,708L331,711.7L327.9,722.9L319.3,726.4L313,733.9L314.1,742.7L311.7,743.7L312.1,757.7L300.7,754.7L292.3,758.7L288.2,764.1L288.9,772.1L291.1,774.8L290.7,779.7L295,780.9L295.5,784.8L290.3,785.8L298.2,804.5L301.2,806.8L298.4,810.7L299.8,815.1L298.1,821.1L293.7,825.6L288.2,824.7L285.8,828.8L281.8,825.3L272.1,837.5L275,846.8L281.3,849.6L287,858.8L291.5,860.6L295.2,856L298.2,857.3L306,874.8L300.4,877.8L295.3,886.4L302.2,891.6L309.6,901.7L304.7,903.7L305,909.6L308.7,913.3L316.1,916.6L314,908.5L319.3,901.4L337,908.5L339.1,904.1L345.3,901.7L343.4,912.5L348.7,912.2L352.9,908.7L356.9,911.9L360.8,899.7L364.6,901.2L367.5,905.5L371.1,906.5L375.2,919.1L378,915.9L382.6,915.3Z"},{"code":"16","name":"Etelä-Pohjanmaan hyvinvointialue","nameEn":"South Ostrobothnia wellbeing services county","cx":226.4,"cy":794.9,"bb":[151.8,716.2,301.2,871.7],"d":"M169.1,871.7L176.1,866.7L181.1,859.5L187.1,860L194.3,850.4L198,849.4L202.1,839L213.5,844L221.7,842.6L232.9,838.5L239.3,829.2L245.3,833.7L247.4,830.8L255.2,831.8L264,823.2L266.4,827L267.8,834.4L272.1,837.5L281.8,825.3L285.8,828.8L288.2,824.7L293.7,825.6L298.1,821.1L299.8,815.1L298.4,810.7L301.2,806.8L298.2,804.5L290.3,785.8L295.5,784.8L295,780.9L290.7,779.7L291.1,774.8L288.9,772.1L288.2,764.1L292.3,758.7L283.4,755L286.6,752.7L278.3,743.1L269.4,740.6L255.3,719.8L248.4,716.2L242.2,718.8L239,726.2L233.9,730.2L227.7,728.3L226.2,732.9L216.4,729L208.1,739.3L209,747.7L210.9,750.4L209.7,755.7L190.8,758.4L185.3,768.7L189.7,777.8L190.2,787.3L186.3,791.2L170.3,783.6L166.6,777.8L163.7,787.7L166,795.7L155.6,804.3L155.5,812.2L152.2,823.2L151.8,830.2L158,831L156.5,841L160.9,845.3L154.1,852.5L153.2,866.2L158.2,867Z"},{"code":"17","name":"Pohjanmaan hyvinvointialue","nameEn":"Ostrobothnia wellbeing services county","cx":186.5,"cy":757.7,"bb":[120.9,673.2,265.9,870.4],"d":"M212.1,686.7L212.9,686.7L214.2,685.2L214.6,682.4L214.2,680.3L212.6,678.9L211.6,679.6L210.7,683.9ZM172.7,719.1L175.7,718L175.7,716.2L174,714.5L172.1,715L171.1,716.4ZM142.2,726.2L143.8,726L145,724.7L146.5,722L146.2,720L144.9,719.8L141.5,724.1L141.3,725.7ZM151.1,728.3L153.2,725.2L152.2,722.6L150.2,722.8L146.5,725.2L148.1,728.2ZM179.6,729.5L182.2,727.4L185.3,726.9L186.3,724.9L184.4,723.3L181.3,724L178.2,728.2L178.3,729.3ZM164.5,735.9L165.5,735.8L166.9,732.7L169.8,734.5L170.5,732.6L167.5,729.4L165.6,729.5L164.1,732.1L163.8,735.2ZM188.9,736.2L191.2,734.8L191.9,730.2L189,731.1L183.9,729.7L179.9,732.3L180.5,733.9L181.9,734.6ZM147.1,744.9L149.4,741.4L153.7,741.8L154.1,737.9L153.1,735.2L150.8,733.5L148.4,736L145,735.9L144,734.3L145.8,732.1L145.9,730.2L144.6,728.5L143.6,728.2L140.8,731.1L138.1,729.3L137.2,731.4L140,741.2ZM121.8,763.6L124.2,763.2L125.2,761.5L124.1,758.9L122.9,758.7L121.8,759.5L120.9,761.5ZM140.1,766.1L140.8,760.8L139.3,759.1L138.1,759L136.8,760.9L136.7,763.6L138.5,766ZM135,780.4L136.9,779.5L139,777.1L139.1,775.6L138.1,774.8L134.4,776.2L133.1,778L133.6,779.8ZM130.5,791.5L132.4,791.5L132.9,790.6L133.1,789.3L131,786.5L130.2,786.5L129.8,787.8L129.6,789.8ZM129.3,810.1L131.2,810.1L131.7,808.1L131.1,806L129.4,804.9L128.3,808.3ZM137.1,870.4L142.2,866.3L153.2,866.2L154.1,852.5L160.9,845.3L156.5,841L158,831L151.8,830.2L152.2,823.2L155.5,812.2L155.6,804.3L166,795.7L163.7,787.7L166.6,777.8L170.3,783.6L186.3,791.2L190.2,787.3L189.7,777.8L185.3,768.7L190.8,758.4L209.7,755.7L210.9,750.4L209,747.7L208.1,739.3L216.4,729L226.2,732.9L227.7,728.3L233.9,730.2L239,726.2L242.2,718.8L248.4,716.2L255.3,719.8L262.1,729.4L260.8,718.5L258,709.1L253.5,707.2L250.5,703.9L252.9,699.2L258.2,700.7L265.9,698.4L254,686.8L252.2,691.1L247.3,688.3L242.9,692.7L232.3,684.2L228,685.7L223.5,673.2L222.9,673.4L219.8,678L216.6,680.3L218.1,685.2L217.4,689.3L213.5,692.1L212.6,695.4L210,696L206.3,701.1L204,702.4L203.5,707.4L202.6,708.3L201.3,708.1L200.5,705.6L199,705.3L197.1,708.6L196.8,712.7L195.9,714L193.5,714.2L192.4,715.3L195.4,720.7L199.1,730.3L197.4,732.8L194.3,732.9L191.8,738.4L186.7,738.9L175.6,735.2L171.8,735.8L165.8,738.9L162.8,738.5L161.1,733.5L159.5,734.5L158.7,736.8L158.7,740.7L155.4,748.4L159.7,753.3L159.9,755.3L159.3,756.3L157.9,756.5L156,755.8L152.7,755.9L151.2,753.8L150,753.4L149.2,754.1L148.8,756.5L151.9,759.5L153.2,765.7L150.9,767.3L149.2,769.9L149.8,773.2L148.7,774.5L145.4,774.6L143.4,773.1L142.3,773.6L139.9,781L138.4,782.8L135.2,782.2L134,783.1L135.9,786.5L135.8,789.3L132.5,792.6L130.5,800.5L131.5,801.7L133.8,800.4L135.1,800.4L136.2,801.6L135.4,804.4L132.4,809.1L132.2,814.7L133.7,816.9L132.3,825.4L134.5,827.8L141,828.6L141.5,829.5L138.5,835.8L137.8,838.8L139,840.2L142.6,841.1L143.6,842.5L142.9,845.3L140.2,847.9L134.8,865.3L135.1,867.2Z"},{"code":"18","name":"Keski-Pohjanmaan hyvinvointialue","nameEn":"Central Ostrobothnia wellbeing services county","cx":280.3,"cy":706.0,"bb":[223.5,654.5,325.8,758.7],"d":"M292.3,758.7L300.7,754.7L312.1,757.7L311.7,743.7L314.1,742.7L313,733.9L319.3,726.4L325.8,723.8L316,709.9L306.8,702.8L298.5,682.5L290.4,678.2L285.3,666.8L283.9,657.4L278.6,654.6L274,663.1L267.6,666.9L260.4,657.3L259.9,658.1L258.5,658L254.5,654.9L252.6,654.5L250.5,655.9L249.9,658.2L251,670L249.8,671.6L239,671.8L234.6,672.7L231.6,676.4L227.7,672.7L225.7,672.4L223.5,673.2L228,685.7L232.3,684.2L242.9,692.7L247.3,688.3L252.2,691.1L254,686.8L265.9,698.4L258.2,700.7L252.9,699.2L250.5,703.9L253.5,707.2L258,709.1L260.8,718.5L262.1,729.4L269.4,740.6L278.3,743.1L286.6,752.7L283.4,755Z"},{"code":"19","name":"Pohjois-Pohjanmaan hyvinvointialue","nameEn":"North Ostrobothnia wellbeing services county","cx":399.0,"cy":569.6,"bb":[260.4,404.4,555.3,727.9],"d":"M340.2,551.6L340.9,550.8L340.2,549.1L337.1,548L336.5,550.2L338.1,551.4ZM319.3,565.8L321.9,565.5L323.4,563.3L321.5,557.9L321.5,556.2L323,554.9L324.4,555.1L327.5,557.3L330.4,557.4L332.9,555.4L332.9,553.7L331.2,552.9L326.4,553.3L323.1,550.1L320.8,550.1L311.8,553.1L310.1,555.7L312,563.4L313,564.4L317.4,563.8ZM260.9,645.2L262.7,645.2L264.1,643.8L264.7,641.3L263.5,640.1L261.5,640.9L260.6,643.4ZM371,727.9L379.2,725.3L380.7,713.2L385.2,711.1L383.3,684.6L398.1,671.8L412.6,664.1L408.4,661.9L407.9,640L410.2,636.4L415.9,633.4L420.4,637.1L427.2,635.2L430,625.8L427,619.8L436.6,607.5L432.5,602.9L429.4,594L430,590.3L425.2,579.8L434.5,582.2L436.6,577.6L435.8,566.6L430.3,559.5L433.2,552.8L442.8,552.8L448.2,549.4L458.4,552.4L462.7,538.7L470,535.4L489.7,531.2L491.1,520.3L504.5,513.8L511.5,513.5L515.5,505.9L523.6,507.2L530.3,506.7L539.4,507.2L543.8,500.3L538.8,495.4L537.3,492.5L549.9,485.6L555.3,488.3L551.1,464.6L548.8,457.1L547.6,455.9L547.1,451.3L543.7,440.4L533.6,425.7L527.3,408.7L514,409.3L514.1,411.9L490.1,404.4L483.9,420.8L486.4,427.6L493.1,428.8L492,441.4L487.2,442.3L488.3,448.3L494.3,451.1L493.7,455.5L489.7,457.2L485,455L478.4,456.4L477.7,460.3L483.7,467.6L484,472.2L471.6,477.3L451.5,474.8L446.8,460.8L441.3,464.9L436.1,463.2L421.7,485.3L410.9,488.3L382,485.5L382.2,475.2L366,483.6L350.1,483.1L335.5,498.3L335.1,500.6L335.9,501.5L337.1,501.5L338.6,500.1L340.1,500.5L345.6,511.5L344.8,516.4L342.2,518.4L342.2,523.7L340.7,526.1L342.2,529.1L342.6,538.2L342.4,540L339.7,544.6L340.5,546.3L343.6,548L345.1,549.7L347.5,559.2L351.3,563.2L351.1,564.6L346.7,564.9L339.5,560.2L338.5,560.8L338,562.8L338.8,565.9L345.4,571.7L346.3,576.4L344.5,578.1L342.8,578.2L340.4,573.5L333.7,569.7L329,570.3L324.7,572.8L318.5,572.9L316.2,574.2L315.1,577L313.5,578L310.2,578L309.1,579L308.5,586.9L306.7,589.3L302.3,591.5L297.8,606.6L294.3,609.3L293.7,611.6L288.5,615.3L282.2,622.2L276.9,631L277.2,634.9L276.2,635.9L273.5,633.6L271.1,635L270,638.7L267.8,640.6L263.1,648.3L261.2,650.2L261.2,655.9L260.4,657.3L267.6,666.9L274,663.1L278.6,654.6L283.9,657.4L285.3,666.8L290.4,678.2L298.5,682.5L306.8,702.8L316,709.9L325.8,723.8L327.9,722.9L331,711.7L336.1,708L347,716.5L360.7,719.7L366.2,726.7Z"},{"code":"20","name":"Kainuun hyvinvointialue","nameEn":"Kainuu wellbeing services county","cx":496.6,"cy":612.5,"bb":[407.9,505.9,582.5,702.4],"d":"M478.3,702.4L488.4,679.6L506.5,684L543.4,678.2L545.9,691.9L548.6,696.5L553,691.5L557.5,690.4L570.6,682.9L573,673.5L578.4,665.5L581.8,658.3L582.5,649.5L578,642.1L579.9,640.1L578.4,635.9L574.1,635.4L572.7,634.2L572.9,632.3L565.5,627.3L560.8,626L557.6,622.2L558,617L556.3,613.7L556.5,611.8L554.3,608.4L554.2,602.7L560.3,597.5L560.5,595.9L556.5,589.4L555.8,586.4L557.9,583.8L557.6,582.9L555.6,581L541.9,581.9L539.5,578.9L539.9,577L537.3,574L535.8,568.7L535.8,564.2L534.7,560.5L535.7,553.5L540.3,550.1L544.6,549.8L547.5,548.3L543.9,544.3L546.9,539L546.5,537.6L541,535.5L535.2,535.5L533.7,532.5L534,530.8L539.7,523L538.6,517.5L538.5,509.8L539.4,507.2L530.3,506.7L523.6,507.2L515.5,505.9L511.5,513.5L504.5,513.8L491.1,520.3L489.7,531.2L470,535.4L462.7,538.7L458.4,552.4L448.2,549.4L442.8,552.8L433.2,552.8L430.3,559.5L435.8,566.6L436.6,577.6L434.5,582.2L425.2,579.8L430,590.3L429.4,594L432.5,602.9L436.6,607.5L427,619.8L430,625.8L427.2,635.2L420.4,637.1L415.9,633.4L410.2,636.4L407.9,640L408.4,661.9L424.1,669L439.4,673.8L443.7,672.5L461.7,684.1L473.3,697.6Z"},{"code":"21","name":"Lapin hyvinvointialue","nameEn":"Lapland wellbeing services county","cx":391.3,"cy":278.2,"bb":[175.2,24.0,539.7,498.3],"d":"M335.5,498.3L350.1,483.1L366,483.6L382.2,475.2L382,485.5L410.9,488.3L421.7,485.3L436.1,463.2L441.3,464.9L446.8,460.8L451.5,474.8L471.6,477.3L484,472.2L483.7,467.6L477.7,460.3L478.4,456.4L485,455L489.7,457.2L493.7,455.5L494.3,451.1L488.3,448.3L487.2,442.3L492,441.4L493.1,428.8L486.4,427.6L483.9,420.8L490.1,404.4L514.1,411.9L514,409.3L527.3,408.7L517.6,387.4L506.8,370.5L504.2,365.2L502.8,357.6L503,353.7L504.2,350.1L521.3,319.3L521.5,316.2L526.3,313.3L525.3,311.7L529,307.2L533.6,297.8L537,293L539.7,276.9L524.8,263.9L510.4,235.8L483.2,223.8L474,187.7L484,167.1L487.2,152.5L481.8,150.9L474.5,151.1L472.4,148L475.4,146.4L491.5,133.1L488.6,130.5L486.6,127L487.3,115L501.1,96.2L505.2,87.5L498.4,70.7L496.9,64.8L469.8,52.6L467,49.4L467.5,46.1L460.7,42L454.1,32.2L453.1,24L445.4,27.1L443.1,25.7L440.6,26L438.6,27.7L437.6,31.4L433.6,32.2L431.3,35L429.6,35.2L428.6,36.3L429.5,38.8L423.5,41.1L420.1,43.4L417.5,40.5L414.1,41L413.1,38.2L408.3,39.8L406.9,37.7L399.4,40.2L398.8,42.5L397,44.3L397.2,46.7L396.1,49.2L390.9,53.7L390.5,55.8L385.8,62.3L381.9,63.3L377.8,69.1L380.2,71.6L380.8,74.9L379,78.9L375.8,81.1L376.9,84.1L374.1,94.9L375.6,97.7L371.4,106.4L371.1,111.2L369.9,112.4L369.5,118.6L371,123.6L370.4,129.3L372.2,137.4L369.7,141.7L367.3,149L364.7,151.4L362.6,150.9L360.5,149.1L351.6,155.4L347.5,161.1L346,170.4L346,176.7L343.6,178.3L338.2,180.1L337.5,185.4L335.7,184.5L333.2,176.6L326.6,171.5L313.1,166.2L309.4,163.2L309.8,159.4L306.6,160.3L303.3,155.1L299.1,153.9L295.4,155.6L293.3,162.7L290.8,167.4L281.8,168.3L270.9,174.4L266.6,167.7L257.2,167.2L247.5,160.5L241.1,163L240.7,151.2L235.8,141.1L235.5,137.1L217.7,101.7L205,96.8L197.6,101.6L194,105.3L192.9,108.2L194.8,115.9L196.6,118L193.9,125L182,114.9L175.2,120.5L177.3,122.3L181.7,123.5L184.5,127.1L187.7,132.9L184.9,134.8L186.2,139.6L190.3,139.5L198.6,149.4L200.4,154.7L203.8,154.7L204.4,162.1L211.8,166.5L214.6,170.4L214.7,174L221.4,175.5L224.6,180.7L226.3,186.9L230.7,188.1L238.2,187.6L237.7,191.5L240.5,189.5L242.8,192.2L246.1,193.9L249.2,193.9L249.2,195.3L252.1,198.2L256.4,199.2L256.3,201.3L264.5,208.6L265.1,212.4L267.5,214.6L266.7,223.9L267.7,226.6L272.5,224.7L275.8,236.2L280.4,240.4L282.6,244.4L284.4,245.1L286.1,248L282.5,252.9L280.3,253.4L278.1,258.3L277.6,276.9L279.8,281.4L279.2,285.6L275.8,287.4L276.3,290.4L272.5,295.6L273.6,298.1L276.4,299.9L278.3,298.4L284.4,300.6L287.2,302.4L285.1,306.7L286.8,312.4L284.6,317.7L278.6,318.8L277.2,323.3L279.1,325.3L277.2,329L281,336.6L281.5,340.6L283.9,345.7L288.6,352.9L288.6,356.3L291.3,360.3L293.5,366.9L291.9,370.7L289.9,369.7L288.4,372.8L288.9,377.9L287.2,384.3L287.4,391.8L286.2,394.6L283.4,396.4L283.6,398.2L280.2,400.8L279.5,403L276.7,404.6L277.8,413.7L276.2,420.1L278.9,432.4L282.8,435L285.8,435.7L287.2,437.5L287.6,446.2L291.7,454.3L291.1,457.4L292.7,460.3L294.2,461.4L294.1,464.8L295.7,469.5L294,477.3L297.1,477.8L300.2,473.4L303.5,476.9L310.3,480.7L311.2,481.8L311.4,484.1L310.1,487.7L311.6,489.8L315.1,487.8L317.1,492.3L319.5,492.2L321.7,490.5L326.1,490.7L329.4,494L332.7,494.3L334.6,496.1Z"},{"code":"90","name":"Helsingin kaupunki","nameEn":"City of Helsinki","cx":314.3,"cy":1066.0,"bb":[304.6,1057.7,328.0,1075.1],"d":"M316.2,1075.1L318.9,1073.3L319.5,1072L318.9,1068.6L319.5,1068.1L322.8,1068.6L323.6,1067.9L324.1,1064.9L326.4,1062.6L328,1057.7L323.7,1058.9L321.2,1060.5L322,1062.8L320.7,1063.9L317.9,1063.3L318.4,1061L314.8,1058.3L304.8,1061.7L304.6,1071.6L306.4,1071.7L308.9,1074.1L312.2,1073.5L314.9,1071.1L315.4,1074.5Z"},{"code":"91","name":"Ahvenanmaa","nameEn":"Åland","cx":47.2,"cy":1047.1,"bb":[24.0,1017.6,113.2,1086.2],"d":"M111.5,1029.3L113.2,1022.7L109.8,1017.6L108.8,1017.6L108,1024.8L108.6,1027.7L109.3,1028.7ZM103.1,1032.4L105.3,1031.5L105.8,1029.4L105.8,1026.7L104.8,1024L103.8,1023.3L101.1,1025.4L101.1,1028.4ZM71.8,1038.3L75.1,1038.3L75.5,1037L70.2,1034L68.9,1034.4L68.5,1036.9ZM109.8,1040.2L111.6,1033L109,1030.8L106.4,1032.5L106.2,1035.8L106.9,1038.2ZM100.9,1041.2L101.8,1040.4L101.6,1038.2L99.6,1035.8L98,1035.8L97.6,1039.7L99.1,1041.1ZM91.2,1041.4L93.8,1040.4L94.6,1037.1L94,1036.3L93,1036L91,1037.6L90.3,1040ZM93,1051.1L95.5,1049.8L96.5,1048.1L95.8,1045.5L94.2,1044.1L91.8,1045L91.2,1046.1L91.7,1049.4ZM71,1052.1L74.1,1049.8L75.1,1047.9L73.5,1045.4L74.7,1042.9L74.5,1041.5L73.5,1041L71.2,1042.1L69.3,1045.6L71.4,1047.5L70.4,1050.5ZM87.4,1055L89.7,1053.7L89.7,1051.4L89,1049.6L86.8,1048.9L85.4,1050.6ZM80.7,1065.3L81,1063.5L78.2,1061.3L76.2,1061.3L75,1062.4L76.2,1064.4ZM63.1,1065.6L65.3,1065L65,1062.5L66,1059.2L65.6,1056.4L64.3,1056.2L61.6,1059.7L61.5,1062.5ZM85.9,1066L88.2,1065.8L89.1,1062.9L86.8,1058.1L84.8,1056.4L82.9,1057.4L82.2,1059.3ZM71.4,1074.6L79.3,1071.9L80.3,1071L79.8,1068.4L78,1067.4L74.2,1067L67.4,1070.9L65.7,1073.2L67.4,1074.4ZM58.8,1074.6L59.7,1074.6L61.2,1072.5L61.6,1069.6L60.4,1068.6L61.3,1065.7L59.9,1062.8L57.2,1060.8L52.3,1062.1L50.6,1061.6L53.4,1053.7L50.7,1050.8L52.4,1047.9L54.1,1048L57.7,1052L63.8,1051.1L65.7,1047.4L65.5,1043.8L62.1,1036L59.6,1034.8L57.9,1031.9L52.9,1030.2L49.2,1026.4L47.5,1025.6L46.2,1025.9L44.2,1027L40.7,1031.8L42.1,1033.5L43.8,1033.6L46.6,1035.5L45.7,1040.1L44.7,1041.4L42.7,1041.4L42.7,1035.5L40.2,1035.2L37.5,1037.6L31.8,1037.2L25.4,1040.5L24.3,1041.4L24,1042.9L26.4,1044.3L25.4,1047.6L25.9,1051.5L26.9,1053L28.9,1052.9L30.7,1049.7L35.6,1051.4L37.2,1053.8L37.9,1058.2L40.3,1059.9L44.6,1060.9L45.1,1065.9L49.1,1065.3L51.2,1065.8L53.6,1068L55.8,1072.1L58.1,1072.2ZM95.8,1086.2L97.2,1086.2L98.9,1084.4L100.8,1083.8L101.8,1080.9L98.9,1079.5L95.1,1080.3L92.9,1083.3Z"}],"kuntas":{"Aura":{"code":"019","cx":187.1,"cy":1014.5,"bb":[181.7,1004.3,194.8,1022.7],"d":"M194.8,1015.5L191.5,1019L187.6,1020.3L186.7,1022.7L184.2,1022.1L185.9,1015.3L182.6,1014.5L181.7,1004.3L188.7,1012.2Z"},"Akaa":{"code":"020","cx":252.8,"cy":964.3,"bb":[239.7,953.3,263.6,974.6],"d":"M256.3,956.5L263.6,961.8L261.4,967.3L263.2,970.4L252.6,974.6L249.2,972.5L247.5,967.8L239.7,964.3L242.5,958.5L250.1,957.9L252.7,953.3Z"},"Espoo":{"code":"049","cx":296.2,"cy":1062.7,"bb":[287.4,1050.2,304.8,1074.3],"d":"M300.8,1052.3L302.3,1062.9L304.8,1061.7L304.6,1071.6L296.4,1074.3L294.7,1072.3L293.7,1072.4L287.4,1065.4L288.9,1054.9L290.9,1054.9L294.5,1050.2ZM302.6,1065.1L299.2,1062.5L295.8,1063.9L296,1066.3L297.3,1068.3L300.7,1068.6Z"},"Hankasalmi":{"code":"077","cx":391.8,"cy":838.8,"bb":[380.3,817.9,407.6,857.9],"d":"M393.3,822.9L400.6,831.6L404.3,831.4L402.9,836.5L407.6,841.8L402.3,843.1L403,846.7L400.4,849.9L399.5,856.2L396.1,851.1L390.8,855.9L384.8,857.9L385.3,850.9L380.7,843.5L384.8,836.4L381.9,834.4L380.4,827.1L380.3,817.9L389.3,825.6Z"},"Helsinki":{"code":"091","cx":314.3,"cy":1066.0,"bb":[304.6,1057.7,328.0,1075.1],"d":"M326.4,1062.6L324.1,1064.9L323.6,1067.9L322.8,1068.6L319.5,1068.1L318.9,1068.6L319.5,1072L317.4,1074.9L315.4,1074.5L314.9,1071.1L312.2,1073.5L308.9,1074.1L306.4,1071.7L304.6,1071.6L304.8,1061.7L314.8,1058.3L318.4,1061L317.9,1063.3L320.7,1063.9L322,1062.8L321.2,1060.5L323.7,1058.9L328,1057.7Z"},"Vantaa":{"code":"092","cx":311.5,"cy":1055.6,"bb":[300.8,1046.2,323.7,1063.9],"d":"M317,1049.2L323,1051.4L320,1054.3L322.7,1056.2L323.7,1058.9L321.2,1060.5L322,1062.8L320.7,1063.9L317.9,1063.3L318.4,1061L314.8,1058.3L302.3,1062.9L300.8,1052.3L307.3,1046.2L311.5,1053.6L315.9,1052.7Z"},"Hollola":{"code":"098","cx":335.8,"cy":983.1,"bb":[317.2,968.1,358.3,999.2],"d":"M356.4,974.1L354.6,976.8L358.3,978.8L354.6,980.8L346.8,980.4L343.7,984.1L344.4,991L349.5,994L346.7,997.7L341.8,995.9L336.3,999.2L332.3,995L331.9,989.5L329.4,985.6L324.5,991.3L321.2,997.6L320.6,991.9L317.2,990.9L317.6,980L324,976.8L328.7,971.5L330.6,973.3L337.3,972.5L343.9,968.1L345.1,971.9Z"},"Huittinen":{"code":"102","cx":200.3,"cy":963.4,"bb":[188.2,945.4,213.8,978.9],"d":"M211.6,956.7L210.6,963.3L213.8,970.2L212.2,973.9L205.2,967.3L204.1,978.6L198.2,978.9L193.1,975.6L191.7,966.1L188.2,958.8L195.2,945.4L197.2,951.4L207.8,953.2Z"},"Hämeenkyrö":{"code":"108","cx":226.7,"cy":913.3,"bb":[209.1,901.7,243.2,924.9],"d":"M239.5,919.5L236.1,924.9L220.8,921.4L218.8,915.3L214.3,916.5L210.2,912.2L209.1,906.8L213.7,904.2L219.7,906.2L223.8,901.8L228.8,901.7L228.3,910.1L233.4,909.2L234.5,912.4L243.2,906.4L242.1,918.2Z"},"Hämeenlinna":{"code":"109","cx":293.9,"cy":974.7,"bb":[252.6,948.8,329.9,1006.3],"d":"M327.1,958.1L329.9,964L328.7,971.5L324,976.8L317.6,980L317.2,990.9L314.7,993L313,987.1L308.7,982.1L299.7,980L293.1,988.9L284.8,992.4L288.6,1002.3L285.5,1006.3L281.1,1003.7L276.8,1004.4L272.7,1002.1L267.1,1003.2L263.6,993.9L265.6,988.9L257.3,983.9L252.6,974.6L277.5,965.8L278,974.2L267.4,986.7L265.9,994.5L268.5,996.5L284.3,979.1L297,976.1L288.7,969.2L281.3,957.3L295.4,950.4L302.1,954L303.4,949.3L308.1,953.8L312.7,948.8L318.3,957.3Z"},"Iisalmi":{"code":"140","cx":425.7,"cy":718.1,"bb":[409.3,700.8,448.1,739.7],"d":"M448.1,720.4L445.4,722.5L441.6,720.3L436.2,721.7L433.2,727.7L428.9,725.9L424.2,734.6L427.2,738.7L425.1,739.7L419.5,738.8L410.3,719.1L409.3,712.1L410.5,703.2L414.6,707.2L419.3,708.5L422,703.8L428.4,704.8L430.8,700.8L435.9,707.9L444.1,711.6Z"},"Ilmajoki":{"code":"145","cx":202.8,"cy":795.1,"bb":[183.6,780.4,218.6,808.8],"d":"M217.3,805.8L211.5,806.8L207.7,808.8L183.6,794.4L190.2,787.3L213.1,780.4L210,790.4L218.6,800.8Z"},"Kajaani":{"code":"205","cx":438.2,"cy":653.5,"bb":[407.9,629.2,470.5,684.1],"d":"M470.5,634L455.3,650.6L457,663.1L468.1,677.8L461.7,684.1L443.7,672.5L439.4,673.8L424.1,669L408.4,661.9L407.9,640L410.2,636.4L415.9,633.4L420.4,637.1L427.2,635.2L438.1,637L454.8,629.2Z"},"Joensuu":{"code":"167","cx":580.3,"cy":810.4,"bb":[546.6,765.2,618.9,847.3],"d":"M579.9,769.6L583.6,775L585.8,782.9L590.7,793.2L588.8,801L592.3,801.9L593,804.3L599.1,808.8L598.7,811.5L601.5,814.7L605.7,815.1L610,822.9L610.8,821.8L614.1,824.7L611.1,826.3L612.4,832.6L618.9,828.9L612.1,838.1L613.1,838.6L612.3,841L610.3,840.6L606,845.1L605,847.3L601.3,839.1L593.6,835L585.8,839.2L583.2,837L579.3,838.2L577.2,831.3L563.2,836.8L553.9,833.3L552.8,821.3L547,813.8L546.6,807.5L552.1,809.6L559.6,809.7L561.9,816.2L569.9,811.3L574.3,812.7L578.3,808.3L573.2,798.7L565.5,793.4L560.6,782.6L560.5,768.3L561.5,765.5L569.1,766.5L573.8,765.2Z"},"Jyväskylä":{"code":"179","cx":351.6,"cy":864.3,"bb":[332.3,833.2,371.9,895.4],"d":"M371.6,859.7L367.2,862.1L367.1,870.9L361.2,865.2L358.9,868.7L354.5,866.1L355.1,862.8L359,862.6L357.5,859.6L349.5,858.8L348.2,852.8L344.4,853.7L343.5,858.9L346.5,861.5L343.3,869.2L357.5,871.9L366.5,879.1L368.1,882.4L361.3,890.3L358.5,890L356.3,894.5L348.5,895.4L341.1,885.5L335.8,883.3L337.7,877.6L332.3,873L336.8,866.6L333.9,862L343.4,844.1L335.1,840.5L334.5,837L344.6,836.4L349,833.2L361.8,839.8L360.4,846.4L363.4,849.9L367.5,847.3L371.9,850.6Z"},"Järvenpää":{"code":"186","cx":319.8,"cy":1037.5,"bb":[316.1,1033.2,323.7,1041.6],"d":"M323.3,1035.6L323.7,1040.4L316.6,1041.6L316.1,1034.8L321.2,1033.2Z"},"Kaarina":{"code":"202","cx":181.9,"cy":1037.7,"bb":[171.9,1030.4,189.1,1044.9],"d":"M189.1,1042.4L186.6,1044.9L186.7,1042.9L183.8,1041.4L173.3,1042.8L171.9,1039L176.7,1036.5L177.2,1031.4L180.6,1034.3L188.4,1030.4Z"},"Kangasala":{"code":"211","cx":283.4,"cy":931.8,"bb":[261.3,915.4,316.0,946.6],"d":"M309.2,924.5L315,926.3L316,935.6L306.6,931.1L303.8,935.7L289.5,938.5L281.2,935.7L281.2,939.7L270.4,946.6L264.3,946.2L261.3,935.9L273.8,915.4L279.9,921.9L283.7,920.3L285,923.4L298.8,928.4L304.5,927.3L305,923.1Z"},"Kemi":{"code":"240","cx":314.5,"cy":484.0,"bb":[307.3,476.9,320.5,491.6],"d":"M320.5,487.2L316.8,491.6L315.1,487.8L311.6,489.8L310.1,487.7L311.4,484.1L311.2,481.8L307.3,479L313,476.9L317.1,479.7Z"},"Kempele":{"code":"244","cx":354.7,"cy":572.5,"bb":[348.0,567.6,361.5,577.9],"d":"M361.5,571.9L358.1,577.9L353.6,577.6L348.8,572.9L348,569.8L351.1,567.6L356.5,567.9Z"},"Kokkola":{"code":"272","cx":260.3,"cy":684.7,"bb":[223.5,654.5,299.1,718.3],"d":"M260.4,657.3L267.6,666.9L265.6,673.8L269.9,678.5L277.6,690.4L296.6,711.4L299.1,715.8L292.2,718.3L282.1,709.6L265.9,698.4L254,686.8L252.2,691.1L247.3,688.3L242.9,692.7L232.3,684.2L228,685.7L223.5,673.2L225.7,672.4L227.7,672.7L231.6,676.4L234.6,672.7L239,671.8L249.8,671.6L251,670L249.9,658.2L250.5,655.9L253.6,654.5L258.5,658L259.9,658.1Z"},"Kontiolahti":{"code":"276","cx":557.7,"cy":793.2,"bb":[542.5,763.6,578.3,816.2],"d":"M560.5,768.3L560.6,782.6L565.5,793.4L573.2,798.7L578.3,808.3L574.3,812.7L569.9,811.3L561.9,816.2L559.6,809.7L552.1,809.6L546.6,807.5L543.8,800.5L542.5,793L546.5,791.4L550,787L547,785.1L547,781L543.8,774.4L549.9,770.2L552.1,765.3L555.8,763.6Z"},"Kouvola":{"code":"286","cx":406.9,"cy":991.2,"bb":[379.5,954.4,440.6,1029.6],"d":"M429,967.6L430.2,975.3L426.3,978.2L425.8,983.7L431,987.6L425.5,989.9L429.5,994.9L435.2,996.4L440.6,1001.3L433.6,1003.6L430.2,1010.1L425,1008.4L423.9,1018L412.4,1023.2L409.6,1022.3L407.2,1019.3L405.1,1021.1L407.5,1026.5L405.8,1029.6L402.1,1021.8L397.7,1022.6L394.7,1029.6L390.5,1022.8L384.7,1020.4L382.4,1011.1L386.2,1009.9L386.5,1005.2L393.4,1001.5L395.1,997L393.2,983.7L387.1,981.7L385,984.6L380.9,983.4L381.1,977.2L383.3,973.4L379.5,970.8L387.2,964.8L389.3,958.1L393.8,955.7L399.9,954.4L401.8,959L401.3,962.9L411,954.8L414.5,961L414.1,965.5L420.1,968.7Z"},"Kuopio":{"code":"297","cx":455.8,"cy":774.4,"bb":[413.5,730.6,502.8,813.8],"d":"M495.3,751.1L499.6,753.2L502.8,758L488.9,761.5L485.5,767.4L488.8,771.2L485.2,776.7L483,778.6L478.6,778.7L481.2,783.8L474.8,786.1L478,791.7L483.1,792.4L481.2,798.2L485.1,804.4L482.3,809.8L484.7,813.8L479.1,813.8L477.1,810.3L464.1,808L459.5,808.4L442,804.6L431.9,805L424.2,798.6L419.1,799.4L414.2,789.5L415.7,782.5L413.5,774.8L424.6,773L416.5,761.2L419.6,758.5L420.9,753.2L420.7,748.3L424.4,746.7L425.1,739.7L427.2,738.7L432.7,742.6L435.6,755.3L442.1,754L443.7,756.4L440.6,760.9L443.3,762.5L441.1,766.8L435.4,768.4L438.7,774.2L444,777.1L451.7,776L458.6,778.4L458.1,774.1L462.3,775.2L463.8,772.6L458.4,771L457,767.1L461,764.6L457,757.6L457.5,751.5L451.9,747L457.8,746L463.1,741.5L470.1,730.6L473.8,733L478.2,732.3L478.8,738.3L482.2,738.6L483,733.4L486.8,735.7L487.4,744L488.4,746.7L492.3,748.5Z"},"Kurikka":{"code":"301","cx":198.0,"cy":813.6,"bb":[159.3,777.8,229.2,844.0],"d":"M186.3,791.2L183.6,794.4L207.7,808.8L211.5,806.8L217.3,805.8L228.6,830.3L229.2,839.9L221.7,842.6L213.5,844L204.1,840.2L205.2,828.5L202.7,822.4L192.3,819.1L189,814.7L176.9,812.8L180.3,806.2L174.1,803.9L172.2,807.6L165.6,806.3L165,802.6L159.3,800.9L166,795.7L163.7,787.7L166.6,777.8L170.3,783.6Z"},"Lahti":{"code":"398","cx":360.0,"cy":985.5,"bb":[343.7,973.5,374.3,996.3],"d":"M370.1,973.8L374.1,981.6L373.2,986.1L369.4,987.3L370.3,991.2L374.3,991.6L374.3,994.3L369.7,995.7L365.5,991.9L362.9,996.3L355.7,995.7L353.2,991.1L349.5,994L344.4,991L343.7,984.1L346.8,980.4L354.6,980.8L358.3,978.8L354.6,976.8L356.4,974.1L360.2,973.5L364.2,976.9Z"},"Laihia":{"code":"399","cx":178.9,"cy":776.4,"bb":[166.6,758.8,190.2,791.2],"d":"M185.3,768.7L189.7,777.8L190.2,787.3L186.3,791.2L170.3,783.6L166.6,777.8L174.9,758.8Z"},"Lappeenranta":{"code":"405","cx":483.3,"cy":986.3,"bb":[455.4,954.0,509.4,1019.4],"d":"M505.1,959.2L507.6,968.4L507.2,973L509.4,975.2L506.3,979L504.9,985.9L503.5,989.1L496.8,988.4L481.5,1007.1L479.2,1007.6L477.2,1011.7L469.9,1019.4L465.2,1016.5L462.5,1009.3L459.5,1008.9L456.1,1009.6L455.4,1006.2L457.1,1003.7L462.5,1002.2L466.1,998.4L464.9,996L464.8,984.4L462.5,985.2L463,981.7L466.8,981.5L469.3,977.9L472.4,975.6L473.2,972.5L479.6,973.5L486.5,970.4L490.4,965.4L485.6,962.1L484.8,958.7L489.6,954L500,962.7Z"},"Lapua":{"code":"408","cx":232.8,"cy":774.1,"bb":[216.5,759.6,251.0,792.2],"d":"M248.8,762.2L250.5,771.3L249.8,774.3L251,777.6L244.2,779.9L238.6,792.2L234.5,787.5L229.8,787.2L227.9,782.4L217,780.7L216.5,763L222.1,759.6L229.3,764.7L243.7,765.8Z"},"Lempäälä":{"code":"418","cx":254.9,"cy":944.0,"bb":[243.7,935.1,264.3,956.5],"d":"M261.3,935.9L264.3,946.2L256.3,956.5L252.7,953.3L249.7,947.5L243.7,942.3L246.1,937.7L253.8,935.1L255.7,935.2L255.6,936.1L257.9,935.5Z"},"Lieto":{"code":"423","cx":189.2,"cy":1023.9,"bb":[177.2,1014.5,203.7,1034.3],"d":"M194.8,1015.5L203.7,1017.2L200.5,1020.7L201.6,1028.1L195,1025.5L188.4,1030.4L180.6,1034.3L177.2,1031.4L182.6,1014.5L185.9,1015.3L184.2,1022.1L186.7,1022.7L187.6,1020.3L191.5,1019Z"},"Liminka":{"code":"425","cx":358.9,"cy":597.3,"bb":[335.9,572.9,386.3,618.9],"d":"M353.6,577.6L352.3,582L355.7,590.6L350.8,592.5L360.7,605.9L362.8,603.6L360,599.9L362.2,597.5L372,607.8L376.6,606.3L370.1,599.3L373.2,596.1L380.8,605.2L386.3,617.2L382.8,618.9L369,610.2L361.2,612.7L351.5,600.8L335.9,589.3L340.7,582.2L342.3,577.3L342.8,578.2L344.5,578.1L346.3,576.4L345.8,573.4L348.8,572.9Z"},"Liperi":{"code":"426","cx":534.6,"cy":819.8,"bb":[513.2,800.5,553.9,838.6],"d":"M546.6,807.5L547,813.8L552.8,821.3L553.9,833.3L548.3,838.6L542.9,833.8L531.1,836.4L527.8,833.2L524.7,836.6L520.4,832.8L520.4,826.9L517.8,821.8L513.2,816.9L518,814L514.7,810L522.3,803.6L529,805.3L530.2,801.4L535,805.2L538.4,800.6L543.8,800.5Z"},"Lohja":{"code":"444","cx":258.5,"cy":1048.7,"bb":[239.5,1018.0,277.4,1073.0],"d":"M261.6,1019.4L271.2,1036L268.9,1045.7L272.4,1049L272.3,1055.7L277.4,1056.4L269.6,1063.1L265.1,1063L261.3,1067.5L263.1,1071L257.6,1073L255.7,1064.8L240.9,1068.3L239.5,1058.4L247.4,1051.4L247.3,1047.2L250.9,1045.3L250.9,1038.8L248.6,1037.9L248.7,1034.4L255.8,1032.9L254.6,1027.7L258.8,1022.6L257.9,1018Z"},"Mikkeli":{"code":"491","cx":434.1,"cy":913.6,"bb":[410.2,858.2,463.9,962.1],"d":"M438,878.5L438.1,881.1L441.9,885.7L440,889L440.2,893.4L445.6,904.2L451.2,910.9L459.2,912L462.6,915.5L462.5,921.5L463.9,926.9L456,935.2L457,938.6L452.9,941.7L456.5,945.6L458.7,946.3L456.8,949.8L451.3,948.3L448.6,951.8L447.9,956.9L440.4,956L437.8,962.1L433.3,953.1L429.6,951.3L421.1,949.9L416.2,948.1L419.5,944.2L424,945.9L426.9,942.4L418,935.8L416.7,931.6L419.5,924.8L416.1,920.3L417.7,910.8L412.7,906.9L410.2,895L411.9,889.6L415.7,887.4L417.7,889.5L424.8,883L417.2,875.1L412.3,874.5L410.2,871.2L411.3,865.6L415.8,864.2L417.9,860L425.2,858.2Z"},"Mustasaari":{"code":"499","cx":169.4,"cy":751.2,"bb":[137.2,719.8,182.2,774.6],"d":"M162.8,738.5L165.8,738.9L171.8,735.8L175.6,735.2L178.9,736.4L182.2,750L174.9,758.8L167.5,774.6L157.6,764.2L161.9,756.2L168.1,759.4L171,757.1L170.7,751.8L165.2,750.9L163.4,747.4L157.1,744.4L158.7,740.7L158.7,736.8L160.5,733.5L161.1,733.5ZM170.5,732.6L169.8,734.5L166.9,732.7L165.5,735.8L163.8,735.2L164.1,732.1L166.2,729.2L167.5,729.4ZM145.9,730.2L145.8,732.1L144,734.3L145,735.9L148.4,736L150.8,733.5L153.1,735.2L154.1,737.9L153.7,741.8L149.4,741.4L147.1,744.9L140,741.2L137.2,731.4L138.1,729.3L140.8,731.1L143.6,728.2ZM152.1,727.5L151.1,728.3L148.1,728.2L146.5,725.2L150.2,722.8L152.2,722.6L153.2,725.2ZM143.8,726L141.3,725.7L141.5,724.1L144.9,719.8L146.2,720L146.5,722Z"},"Nivala":{"code":"535","cx":326.3,"cy":674.1,"bb":[308.9,659.4,342.6,690.8],"d":"M342.6,674.4L338,674.1L330.1,690.8L326.3,684.4L323.7,687.5L321.4,682.2L308.9,671.6L314,666.8L321.8,668.2L327,659.4L332.8,664Z"},"Oulainen":{"code":"563","cx":320.9,"cy":639.9,"bb":[305.6,625.0,336.1,654.8],"d":"M336.1,632.9L335.9,636.2L333.8,642.4L321.9,654.8L307.2,646.2L305.6,636.5L311.5,635.6L317.8,626.4L321.6,625L326,630Z"},"Oulu":{"code":"564","cx":372.5,"cy":545.4,"bb":[336.3,503.5,408.2,578.7],"d":"M340.9,550.8L340.2,551.6L338.1,551.4L336.3,549.2L337.1,548L338.3,548L340.2,549.1ZM384.7,533.2L388.2,540.9L402,552.1L401.2,556.6L408.2,567.3L403.4,573.8L398.8,572.1L396.1,577.1L391.3,578.7L381.6,567.9L376.1,564.4L366.5,573.2L362.5,573.5L361.5,571.9L356.5,567.9L351.1,567.6L348,569.8L348.8,572.9L345.8,573.4L345.4,571.7L338.8,565.9L338,562.8L338.5,560.8L339.5,560.2L346.7,564.9L351.1,564.6L351.3,563.2L347.5,559.2L345.1,549.7L343.6,548L340.5,546.3L340,543.2L342.4,540L342.4,534.7L344.2,533.6L354.5,534.9L359.2,536.3L362.7,533.4L357.4,524.7L365.5,503.7L381.6,503.5L381.3,517.8L393.3,525.6Z"},"Paimio":{"code":"577","cx":195.8,"cy":1035.1,"bb":[188.4,1025.5,203.5,1044.1],"d":"M201.6,1028.1L203.5,1036.6L200.1,1044.1L189.1,1042.4L188.4,1030.4L195,1025.5Z"},"Pori":{"code":"609","cx":168.3,"cy":913.0,"bb":[136.8,895.1,204.0,933.7],"d":"M141.6,909.2L138.9,909.4L136.8,906.1L138.4,905.1L139.3,901.2L140.5,901.9L143.6,906.4L143.6,908ZM160.5,902.6L169.1,910.3L178.5,907.2L179.7,902.7L187.3,901.7L195.8,904.8L200.4,904L204,909.7L202.2,914.3L188.2,925.1L179.2,915.6L171.9,915L163.5,918.4L160.6,921.5L155.6,933.7L151.1,932.8L148.6,929L144.7,929.3L142.1,926.5L144.8,926.6L144.9,924.6L139.5,919.8L140,918.4L141.5,918.3L144.6,920.3L146.5,919.9L146,918.6L143.6,917.1L141.7,912.1L142.6,910L143.7,909.9L147.4,913.1L149.7,913.3L145.4,903L145.2,895.4L154.9,895.1Z"},"Raahe":{"code":"678","cx":319.9,"cy":611.1,"bb":[295.7,582.3,348.2,632.9],"d":"M346.4,623.2L348.2,628.8L336.1,632.9L326,630L313.8,615.2L295.7,608.2L297.8,606.6L302.3,591.5L306.7,589.3L308.5,586.9L308.6,582.3L311.3,583L319.4,596.3L315.8,604.2Z"},"Raisio":{"code":"680","cx":166.1,"cy":1029.4,"bb":[162.0,1025.1,171.2,1033.6],"d":"M171.2,1028.1L168.4,1032.5L163.6,1033.6L162,1031L162.9,1026.5L166.1,1025.1Z"},"Rovaniemi":{"code":"698","cx":369.8,"cy":388.8,"bb":[324.8,330.8,429.7,439.6],"d":"M350.8,334.2L373.5,338L389.9,351.7L392.6,355.8L398.6,357L404.2,369.8L405.8,396L423.8,418L429.2,421.6L429.7,435.8L422.7,435.4L414.3,424.8L407,425.1L400.7,426.5L402.3,433.8L395.9,436.8L391.6,433L378.7,439.6L366.3,433.6L347.7,433.6L324.8,420L336.3,405.2L334.6,375.7L325.6,333.3L330.8,330.8Z"},"Seinäjoki":{"code":"743","cx":220.5,"cy":794.7,"bb":[191.6,757.8,239.3,839.9],"d":"M216.5,763L217,780.7L227.9,782.4L229.8,787.2L234.5,787.5L238.6,792.2L238,796.3L234.6,797.3L232.2,804.4L238.8,813.4L235.6,817.1L239.3,829.2L232.9,838.5L229.2,839.9L228.6,830.3L217.3,805.8L218.6,800.8L210,790.4L213.1,780.4L191.6,787L197.2,780L198.3,770.8L204.7,759.3L211.7,757.8Z"},"Siuntio":{"code":"755","cx":271.8,"cy":1068.8,"bb":[261.3,1056.4,279.4,1081.1],"d":"M279.1,1061.6L276.3,1067.4L279.4,1079.2L274.8,1081.1L271.2,1073.7L267.7,1075.3L263.1,1071L261.3,1067.5L265.1,1063L269.6,1063.1L277.4,1056.4Z"},"Sastamala":{"code":"790","cx":210.3,"cy":934.6,"bb":[188.2,903.5,230.0,959.0],"d":"M209.1,906.8L210.2,912.2L214.3,916.5L218.8,915.3L220.8,921.4L226.8,922.4L226.9,929.1L225,933.1L226.9,944.6L230,948.9L228.9,956L215.1,959L207.8,953.2L197.2,951.4L193.4,942.2L194.6,935.3L188.2,925.1L202.2,914.3L204,909.7L200.4,904L202.7,903.5L206.2,904.6Z"},"Tampere":{"code":"837","cx":262.2,"cy":915.3,"bb":[244.3,892.7,273.8,936.1],"d":"M273.2,897.8L273.8,915.4L261.3,935.9L257.9,935.5L255.6,936.1L255.7,935.2L253.8,935.1L253.3,929.5L247.6,929.9L244.3,923.9L249.5,924.4L255.5,923.7L254.1,909.8L261.6,892.7L268.6,898.2Z"},"Tornio":{"code":"851","cx":302.1,"cy":448.3,"bb":[285.8,420.0,324.8,479.0],"d":"M311.6,451.4L311.5,469.3L307.3,479L303.5,476.9L300.2,473.4L297.1,477.8L294,477.3L295.7,469.5L294.1,464.8L294.2,461.4L292.7,460.3L291.1,457.4L291.7,454.3L287.6,446.2L287.2,437.5L285.8,435.7L287,431.7L324.8,420L311.6,435Z"},"Turku":{"code":"853","cx":173.0,"cy":1030.6,"bb":[162.8,1004.3,182.6,1044.3],"d":"M182.6,1014.5L177.2,1031.4L176.7,1036.5L171.9,1039L173.3,1042.8L169.7,1044.3L163.7,1042L162.8,1040.3L163.8,1036.6L163.6,1033.6L168.4,1032.5L179.5,1015.4L181.7,1004.3Z"},"Tuusula":{"code":"858","cx":314.2,"cy":1041.3,"bb":[307.3,1028.0,323.7,1053.6],"d":"M321.2,1033.2L316.1,1034.8L316.6,1041.6L323.7,1040.4L323.5,1042.5L316.9,1043.9L317,1049.2L315.9,1052.7L311.5,1053.6L307.3,1046.2L313.2,1033.8L310,1030L317,1028Z"},"Vaasa":{"code":"905","cx":160.4,"cy":754.5,"bb":[148.7,744.4,190.8,768.7],"d":"M190.8,758.4L185.3,768.7L174.9,758.8L182.2,750ZM170.7,751.8L171,757.1L168.1,759.4L161.9,756.2L157.6,764.2L152.1,760.7L150.9,758.1L148.8,756.5L148.7,755.1L150,753.4L152.7,755.9L159.3,756.3L159.7,753.3L155.4,748.4L157.1,744.4L163.4,747.4L165.2,750.9Z"},"Veteli":{"code":"924","cx":272.7,"cy":728.0,"bb":[260.8,713.8,284.0,743.1],"d":"M279.1,715.3L281.3,718.2L281.5,726.9L284,735.6L278.3,743.1L269.4,740.6L262.1,729.4L260.8,718.5L270.5,713.8L274.3,717.6Z"},"Vihti":{"code":"927","cx":282.8,"cy":1044.8,"bb":[268.9,1026.2,296.2,1061.6],"d":"M296.2,1033.6L289.6,1037.6L294.5,1050.2L290.9,1054.9L288.9,1054.9L288.3,1058.2L283.3,1056.7L279.1,1061.6L277.4,1056.4L272.3,1055.7L272.4,1049L268.9,1045.7L271.2,1036L277.3,1037.3L286.6,1034.6L284.6,1029.4L291.2,1028.9L292.8,1026.2Z"},"Ylivieska":{"code":"977","cx":309.6,"cy":659.0,"bb":[293.8,646.2,327.0,671.6],"d":"M321.9,654.8L327,659.4L321.8,668.2L314,666.8L308.9,671.6L293.8,663L295.7,661.1L297.8,649.9L307.2,646.2Z"},"Äänekoski":{"code":"992","cx":361.6,"cy":804.5,"bb":[344.6,781.4,381.4,826.7],"d":"M373.6,785L378.3,786.8L377.6,789.5L371.5,791.7L373.4,796.6L376.7,798.7L376.7,803.8L381.4,807.4L375.3,815L371.6,817.2L366.6,823.4L361.9,823.6L354.8,826.7L351.6,819.9L344.6,820.6L345.5,801.7L355.5,796L349.6,787.7L356.3,781.4L366.6,786.2Z"}},"units":[{"id":1,"sheet":"Vammaiset","company":"Humana","unit":"Humana Lounalinna","subType":"KEVA","serviceLevel":"Asumispalvelu","municipality":"Jyväskylä","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"30","usablePlaces":"","notes":""},{"id":2,"sheet":"Vammaiset","company":"Humana","unit":"Humana Lounatuuli","subType":"KEVA","serviceLevel":"Asumispalvelu","municipality":"Äänekoski","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"17","usablePlaces":"","notes":"Korvautuu uudella Lounalinna yksiköllä"},{"id":3,"sheet":"Vammaiset","company":"Humana","unit":"Humana Lemmikki","subType":"KEVA","serviceLevel":"Asumispalvelu","municipality":"Äänekoski","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"13","usablePlaces":"","notes":"Korvautuu uudella Lounalinna yksiköllä"},{"id":4,"sheet":"Vammaiset","company":"Humana","unit":"Humana Lounatuulen tukiasunnot","subType":"KEVA","serviceLevel":"Tuettu asuminen","municipality":"Äänekoski","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"20","usablePlaces":"","notes":""},{"id":5,"sheet":"Vammaiset","company":"Humana","unit":"Humana Mäntylä","subType":"KEVA","serviceLevel":"Asumispalvelu","municipality":"Rovaniemi","hva":"Lapin hyvinvointialue","publicPlaces":"15","usablePlaces":"","notes":""},{"id":6,"sheet":"Vammaiset","company":"Humana","unit":"Humana Kuurinkallio","subType":"KEVA","serviceLevel":"Asumispalvelu","municipality":"Espoo","hva":"Länsi-Uudenmaan hyvinvointialue","publicPlaces":"26","usablePlaces":"","notes":""},{"id":7,"sheet":"Vammaiset","company":"Humana","unit":"Humana Uula","subType":"KEVA","serviceLevel":"Asumispalvelu","municipality":"Oulu","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"22","usablePlaces":"","notes":""},{"id":8,"sheet":"Vammaiset","company":"Humana","unit":"Humana Humana Kipinä","subType":"KEVA","serviceLevel":"Asumispalvelu","municipality":"Kuopio","hva":"Pohjois-Savon hyvinvointialue","publicPlaces":"19","usablePlaces":"","notes":""},{"id":9,"sheet":"Vammaiset","company":"Humana","unit":"Humana Wilhelmiina","subType":"KEVA","serviceLevel":"Asumispalvelu","municipality":"Hollola","hva":"Päijät-Hämeen hyvinvointialue","publicPlaces":"12","usablePlaces":"","notes":""},{"id":10,"sheet":"Vammaiset","company":"Humana","unit":"Humana Kotimäki","subType":"KEVA","serviceLevel":"Asumispalvelu","municipality":"Raisio","hva":"Varsinais-Suomen hyvinvointialue","publicPlaces":"18","usablePlaces":"","notes":""},{"id":11,"sheet":"Vammaiset","company":"Validia","unit":"Seinäjoen Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Seinäjoki","hva":"Etelä-Pohjanmaan hyvinvointialue","publicPlaces":"25","usablePlaces":"22","notes":""},{"id":12,"sheet":"Vammaiset","company":"Validia","unit":"Mikkelin Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Mikkeli","hva":"Etelä-Savon hyvinvointialue","publicPlaces":"41","usablePlaces":"36","notes":""},{"id":13,"sheet":"Vammaiset","company":"Validia","unit":"Lassilan Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Helsinki","hva":"Helsingin kaupunki","publicPlaces":"60","usablePlaces":"#N/A","notes":""},{"id":14,"sheet":"Vammaiset","company":"Validia","unit":"Käpylän Validia talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Helsinki","hva":"Helsingin kaupunki","publicPlaces":"43","usablePlaces":"43","notes":""},{"id":15,"sheet":"Vammaiset","company":"Validia","unit":"Porslahden Validia-talo 1","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Helsinki","hva":"Helsingin kaupunki","publicPlaces":"27","usablePlaces":"27","notes":""},{"id":16,"sheet":"Vammaiset","company":"Validia","unit":"Kannelmäen Validia-talo 1","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Helsinki","hva":"Helsingin kaupunki","publicPlaces":"25","usablePlaces":"25","notes":""},{"id":17,"sheet":"Vammaiset","company":"Validia","unit":"Lauttasaaren Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Helsinki","hva":"Helsingin kaupunki","publicPlaces":"23","usablePlaces":"21","notes":""},{"id":18,"sheet":"Vammaiset","company":"Validia","unit":"Kallahden Validia-talo (Porslahden Validia-talo 2)","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Helsinki","hva":"Helsingin kaupunki","publicPlaces":"11","usablePlaces":"11","notes":""},{"id":19,"sheet":"Vammaiset","company":"Validia","unit":"Ryhmäkoti Jatko (Kannelmäen Validia-talo 2)","subType":"VPL (tuleva MONA)","serviceLevel":"Asumispalvelu","municipality":"Helsinki","hva":"Helsingin kaupunki","publicPlaces":"6","usablePlaces":"6","notes":""},{"id":20,"sheet":"Vammaiset","company":"Validia","unit":"Pitäjänmäen Validia-talo","subType":"KEVA","serviceLevel":"Erityistason asumispalvelu","municipality":"Helsinki","hva":"Helsingin kaupunki","publicPlaces":"42","usablePlaces":"42","notes":""},{"id":21,"sheet":"Vammaiset","company":"Validia","unit":"Kajaanin Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Kajaani","hva":"Kainuun hyvinvointialue","publicPlaces":"33","usablePlaces":"33","notes":""},{"id":22,"sheet":"Vammaiset","company":"Validia","unit":"Poltinahon Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Hämeenlinna","hva":"Kanta-Hämeen hyvinvointialue","publicPlaces":"26","usablePlaces":"26","notes":""},{"id":23,"sheet":"Vammaiset","company":"Validia","unit":"Kokkolan Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Kokkola","hva":"Keski-Pohjanmaan hyvinvointialue","publicPlaces":"42","usablePlaces":"42","notes":""},{"id":24,"sheet":"Vammaiset","company":"Validia","unit":"Jyväskylän Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Jyväskylä","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"51","usablePlaces":"51","notes":""},{"id":25,"sheet":"Vammaiset","company":"Validia","unit":"Haapaniemen Validia-talo","subType":"MONA","serviceLevel":"Erityistason asumispalvelu","municipality":"Jyväskylä","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"16","usablePlaces":"16","notes":""},{"id":26,"sheet":"Vammaiset","company":"Validia","unit":"Järvenpään Validia -talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Järvenpää","hva":"Keski-Uudenmaan hyvinvointialue","publicPlaces":"32","usablePlaces":"32","notes":""},{"id":27,"sheet":"Vammaiset","company":"Validia","unit":"Kouvolan Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Kouvola","hva":"Kymenlaakson hyvinvointialue","publicPlaces":"43","usablePlaces":"43","notes":""},{"id":28,"sheet":"Vammaiset","company":"Validia","unit":"Valkealan Validia-talo","subType":"KEVA","serviceLevel":"Erityistason asumispalvelu","municipality":"Kouvola","hva":"Kymenlaakson hyvinvointialue","publicPlaces":"20","usablePlaces":"20","notes":""},{"id":29,"sheet":"Vammaiset","company":"Validia","unit":"Paloharjun Validia -talo","subType":"MONA","serviceLevel":"Erityistason asumispalvelu","municipality":"Kouvola","hva":"Kymenlaakson hyvinvointialue","publicPlaces":"17","usablePlaces":"17","notes":""},{"id":30,"sheet":"Vammaiset","company":"Validia","unit":"Rovaniemen Validia-talo","subType":"VPL; ikääntyneet","serviceLevel":"Asumispalvelu","municipality":"Rovaniemi","hva":"Lapin hyvinvointialue","publicPlaces":"37","usablePlaces":"34","notes":""},{"id":31,"sheet":"Vammaiset","company":"Validia","unit":"Kemin Validia-talo","subType":"MONA","serviceLevel":"Erityistason asumispalvelu","municipality":"Kemi","hva":"Lapin hyvinvointialue","publicPlaces":"18","usablePlaces":"18","notes":""},{"id":32,"sheet":"Vammaiset","company":"Validia","unit":"Lohjan Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Lohja","hva":"Länsi-Uudenmaan hyvinvointialue","publicPlaces":"16","usablePlaces":"16","notes":""},{"id":33,"sheet":"Vammaiset","company":"Validia","unit":"Vihdin Validia-talo","subType":"KEVA","serviceLevel":"Erityistason asumispalvelu","municipality":"Vihti","hva":"Länsi-Uudenmaan hyvinvointialue","publicPlaces":"18","usablePlaces":"18","notes":"Aukeaa 11/2026"},{"id":34,"sheet":"Vammaiset","company":"Validia","unit":"Lintukorven Validia-talo","subType":"MONA","serviceLevel":"Erityistason asumispalvelu","municipality":"Espoo","hva":"Länsi-Uudenmaan hyvinvointialue","publicPlaces":"21","usablePlaces":"21","notes":""},{"id":35,"sheet":"Vammaiset","company":"Validia","unit":"Tampereen Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Tampere","hva":"Pirkanmaan hyvinvointialue","publicPlaces":"120","usablePlaces":"106","notes":""},{"id":36,"sheet":"Vammaiset","company":"Validia","unit":"Hervannan Validia-talo 1","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Tampere","hva":"Pirkanmaan hyvinvointialue","publicPlaces":"57","usablePlaces":"45","notes":""},{"id":37,"sheet":"Vammaiset","company":"Validia","unit":"Muotialan Validia-talo 1","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Tampere","hva":"Pirkanmaan hyvinvointialue","publicPlaces":"21","usablePlaces":"18","notes":""},{"id":38,"sheet":"Vammaiset","company":"Validia","unit":"Kangasalan Validia-asunnot","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Kangasala","hva":"Pirkanmaan hyvinvointialue","publicPlaces":"15","usablePlaces":"15","notes":""},{"id":39,"sheet":"Vammaiset","company":"Validia","unit":"Tumpin Validia-talo (Hervannan Validia-talo 2)","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Tampere","hva":"Pirkanmaan hyvinvointialue","publicPlaces":"12","usablePlaces":"12","notes":""},{"id":40,"sheet":"Vammaiset","company":"Validia","unit":"Tammelan Validia-asunnot (Muotialan Validia-talo 2)","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Tampere","hva":"Pirkanmaan hyvinvointialue","publicPlaces":"11","usablePlaces":"11","notes":""},{"id":41,"sheet":"Vammaiset","company":"Validia","unit":"Pikonlinnan Validia-talo","subType":"KEVA","serviceLevel":"Erityistason asumispalvelu","municipality":"Kangasala","hva":"Pirkanmaan hyvinvointialue","publicPlaces":"45","usablePlaces":"45","notes":""},{"id":42,"sheet":"Vammaiset","company":"Validia","unit":"Vaasan Validia-talo 1","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Vaasa","hva":"Pohjanmaan hyvinvointialue","publicPlaces":"37","usablePlaces":"34","notes":""},{"id":43,"sheet":"Vammaiset","company":"Validia","unit":"Palosaaren Validia-talo (Vaasan Validia-talo 2)","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Vaasa","hva":"Pohjanmaan hyvinvointialue","publicPlaces":"19","usablePlaces":"19","notes":""},{"id":44,"sheet":"Vammaiset","company":"Validia","unit":"Joensuun Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Joensuu","hva":"Pohjois-Karjalan hyvinvointialue","publicPlaces":"30","usablePlaces":"30","notes":""},{"id":45,"sheet":"Vammaiset","company":"Validia","unit":"Kontiolahden Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Kontiolahti","hva":"Pohjois-Karjalan hyvinvointialue","publicPlaces":"25","usablePlaces":"25","notes":""},{"id":46,"sheet":"Vammaiset","company":"Validia","unit":"Oulun Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Oulu","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"40","usablePlaces":"40","notes":""},{"id":47,"sheet":"Vammaiset","company":"Validia","unit":"Toppilansalmen Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Oulu","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"17","usablePlaces":"17","notes":""},{"id":48,"sheet":"Vammaiset","company":"Validia","unit":"Kuopion Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Kuopio","hva":"Pohjois-Savon hyvinvointialue","publicPlaces":"27","usablePlaces":"37","notes":""},{"id":49,"sheet":"Vammaiset","company":"Validia","unit":"Iisalmen Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Iisalmi","hva":"Pohjois-Savon hyvinvointialue","publicPlaces":"25","usablePlaces":"25","notes":""},{"id":50,"sheet":"Vammaiset","company":"Validia","unit":"Lahden Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Lahti","hva":"Päijät-Hämeen hyvinvointialue","publicPlaces":"46","usablePlaces":"46","notes":""},{"id":51,"sheet":"Vammaiset","company":"Validia","unit":"Launeen Validia-talo","subType":"KEVA","serviceLevel":"Erityistason asumispalvelu","municipality":"Lahti","hva":"Päijät-Hämeen hyvinvointialue","publicPlaces":"25","usablePlaces":"25","notes":""},{"id":52,"sheet":"Vammaiset","company":"Validia","unit":"Porin Validia-talo","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Pori","hva":"Satakunnan hyvinvointialue","publicPlaces":"39","usablePlaces":"39","notes":""},{"id":53,"sheet":"Vammaiset","company":"Validia","unit":"Turun Validia-talo 1","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Turku","hva":"Varsinais-Suomen hyvinvointialue","publicPlaces":"73","usablePlaces":"67","notes":""},{"id":54,"sheet":"Vammaiset","company":"Validia","unit":"Hirvensalon Validia-talo 1","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Turku","hva":"Varsinais-Suomen hyvinvointialue","publicPlaces":"35","usablePlaces":"20","notes":""},{"id":55,"sheet":"Vammaiset","company":"Validia","unit":"Vasaramäen Validia-talo (Turun Validia-talo 2)","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Turku","hva":"Varsinais-Suomen hyvinvointialue","publicPlaces":"23","usablePlaces":"17","notes":""},{"id":56,"sheet":"Vammaiset","company":"Validia","unit":"Samppalinnan Validia-asunnot (Hirvensalon Validia-talo 2)","subType":"VPL","serviceLevel":"Asumispalvelu","municipality":"Turku","hva":"Varsinais-Suomen hyvinvointialue","publicPlaces":"15","usablePlaces":"15","notes":""},{"id":57,"sheet":"Vammaiset","company":"Validia","unit":"Koristonranta Validia-talo","subType":"KEVA","serviceLevel":"Erityistason asumispalvelu","municipality":"Kaarina","hva":"Varsinais-Suomen hyvinvointialue","publicPlaces":"18","usablePlaces":"17","notes":""},{"id":58,"sheet":"Vammaiset","company":"Validia","unit":"Yli-Maarian Validia-talo","subType":"KEVA","serviceLevel":"Erityistason asumispalvelu","municipality":"Turku","hva":"Varsinais-Suomen hyvinvointialue","publicPlaces":"18","usablePlaces":"18","notes":""},{"id":59,"sheet":"Vammaiset","company":"Validia","unit":"Kaarinan Validia-talo","subType":"MONA","serviceLevel":"Erityistason asumispalvelu","municipality":"Kaarina","hva":"Varsinais-Suomen hyvinvointialue","publicPlaces":"18","usablePlaces":"18","notes":""},{"id":60,"sheet":"Lastensuojelu","company":"Humana","unit":"Kotikallio","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Ylivieska","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":61,"sheet":"Lastensuojelu","company":"Humana","unit":"Pinola 1","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Ylivieska","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":62,"sheet":"Lastensuojelu","company":"Humana","unit":"Pinola 2","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Ylivieska","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":63,"sheet":"Lastensuojelu","company":"Humana","unit":"Metsäapila","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Vihti","hva":"Länsi-Uudenmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":64,"sheet":"Lastensuojelu","company":"Humana","unit":"Niittypolku 1","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Vihti","hva":"Länsi-Uudenmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":65,"sheet":"Lastensuojelu","company":"Humana","unit":"Niittypolku 2","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Vihti","hva":"Länsi-Uudenmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":66,"sheet":"Lastensuojelu","company":"Humana","unit":"Perhekuntoutusyksikkö Niittypolku","subType":"Lastensuojelu","serviceLevel":"Perhekuntotusyksikkö","municipality":"Vihti","hva":"Länsi-Uudenmaan hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":"Huom. Perhekuntoutus"},{"id":67,"sheet":"Lastensuojelu","company":"Validia","unit":"Vetelin Validia-koti","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Veteli","hva":"Keski-Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":68,"sheet":"Lastensuojelu","company":"Humana","unit":"Korento 1","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Vantaa","hva":"Vantaan ja Keravan hyvinvointialue","publicPlaces":"5","usablePlaces":"","notes":""},{"id":69,"sheet":"Lastensuojelu","company":"Humana","unit":"Korento 2","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Vantaa","hva":"Vantaan ja Keravan hyvinvointialue","publicPlaces":"5","usablePlaces":"","notes":""},{"id":70,"sheet":"Lastensuojelu","company":"Humana","unit":"Matarin nuorisokoti","subType":"Lastensuojelu","serviceLevel":"Perustason laitospalvelu","municipality":"Vantaa","hva":"Vantaan ja Keravan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":71,"sheet":"Lastensuojelu","company":"Humana","unit":"Metsäraitti (Metsä)","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Vantaa","hva":"Vantaan ja Keravan hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":""},{"id":72,"sheet":"Lastensuojelu","company":"Humana","unit":"Metsäraitti (Raitti)","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Vantaa","hva":"Vantaan ja Keravan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":73,"sheet":"Lastensuojelu","company":"Humana","unit":"Nuorisokoti Nuotta","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Vantaa","hva":"Vantaan ja Keravan hyvinvointialue","publicPlaces":"5","usablePlaces":"","notes":""},{"id":74,"sheet":"Lastensuojelu","company":"Validia","unit":"Viinikanmetsän Validia-koti","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Vantaa","hva":"Vantaan ja Keravan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":75,"sheet":"Lastensuojelu","company":"Humana","unit":"Fiina","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Vaasa","hva":"Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":76,"sheet":"Lastensuojelu","company":"Humana","unit":"Puro 2","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Vaasa","hva":"Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":77,"sheet":"Lastensuojelu","company":"Humana","unit":"Puron tukiasunnot","subType":"Lastensuojelu","serviceLevel":"Jälkihuollon palvelu","municipality":"Vaasa","hva":"Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":78,"sheet":"Lastensuojelu","company":"Humana","unit":"Skogsbacken 1","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Vaasa","hva":"Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":79,"sheet":"Lastensuojelu","company":"Humana","unit":"Skogsbacken 3","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Vaasa","hva":"Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":80,"sheet":"Lastensuojelu","company":"Validia","unit":"Jokelan Validia-koti","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Tuusula","hva":"Keski-Uudenmaan hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":""},{"id":81,"sheet":"Lastensuojelu","company":"Humana","unit":"Rantalempeä 1","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Tornio","hva":"Lapin hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":82,"sheet":"Lastensuojelu","company":"Humana","unit":"Rantalempeä 2","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Tornio","hva":"Lapin hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":83,"sheet":"Lastensuojelu","company":"Humana","unit":"Arjen Sydän","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Siuntio","hva":"Länsi-Uudenmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":84,"sheet":"Lastensuojelu","company":"Humana","unit":"Perhekuntoutusyksikkö Tukipuu","subType":"Lastensuojelu","serviceLevel":"Perhekuntotusyksikkö","municipality":"Seinäjoki","hva":"Etelä-Pohjanmaan hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":"Huom. Perhekuntoutus"},{"id":85,"sheet":"Lastensuojelu","company":"Humana","unit":"Puro 3","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Seinäjoki","hva":"Etelä-Pohjanmaan hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":""},{"id":86,"sheet":"Lastensuojelu","company":"Validia","unit":"Sastamalan Validia-koti","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Sastamala","hva":"Pirkanmaan hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":""},{"id":87,"sheet":"Lastensuojelu","company":"Humana","unit":"Rekolanniitty 1","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Raahe","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":""},{"id":88,"sheet":"Lastensuojelu","company":"Humana","unit":"Rekolanniitty 2","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Raahe","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":""},{"id":89,"sheet":"Lastensuojelu","company":"Humana","unit":"Aatula","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Pori","hva":"Satakunnan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":90,"sheet":"Lastensuojelu","company":"Humana","unit":"Paimionmarkki 1","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Paimio","hva":"Varsinais-Suomen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":91,"sheet":"Lastensuojelu","company":"Humana","unit":"Paimionmarkki 2","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Paimio","hva":"Varsinais-Suomen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":92,"sheet":"Lastensuojelu","company":"Validia","unit":"Kynsilehdon Validia-koti","subType":"Lastensuojelu","serviceLevel":"Perustason laitospalvelu","municipality":"Oulu","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":93,"sheet":"Lastensuojelu","company":"Humana","unit":"Sähäkkä Oulaisten yksikkö 1","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Oulainen","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":94,"sheet":"Lastensuojelu","company":"Humana","unit":"Sähäkkä Oulaisten yksikkö 2","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Oulainen","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":95,"sheet":"Lastensuojelu","company":"Humana","unit":"Jokikallio 1","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Nivala","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":96,"sheet":"Lastensuojelu","company":"Humana","unit":"Jokikallio 2","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Nivala","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":97,"sheet":"Lastensuojelu","company":"Humana","unit":"Puro 1 (Luoto)","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Mustasaari","hva":"Pohjanmaan hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":""},{"id":98,"sheet":"Lastensuojelu","company":"Humana","unit":"Puro 1 (Silta)","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Mustasaari","hva":"Pohjanmaan hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":""},{"id":99,"sheet":"Lastensuojelu","company":"Validia","unit":"Pitkäjärven Validia-koti","subType":"Lastensuojelu","serviceLevel":"EHO-tason laitospalvelu","municipality":"Mikkeli","hva":"Etelä-Savon hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":""},{"id":100,"sheet":"Lastensuojelu","company":"Validia","unit":"Rauhaniemen Validia-koti","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Mikkeli","hva":"Etelä-Savon hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":101,"sheet":"Lastensuojelu","company":"Validia","unit":"Sairilan Validia-koti","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Mikkeli","hva":"Etelä-Savon hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":102,"sheet":"Lastensuojelu","company":"Humana","unit":"Metsätähti","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Lohja","hva":"Länsi-Uudenmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":"Myös jälkihuollon palvelu"},{"id":103,"sheet":"Lastensuojelu","company":"Humana","unit":"Liperin Pirtti (Albin)","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Liperi","hva":"Pohjois-Karjalan hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":""},{"id":104,"sheet":"Lastensuojelu","company":"Humana","unit":"Liperin Pirtti (Inga)","subType":"Lastensuojelu","serviceLevel":"Erityistason intensiivisen tuen laitospalvelu","municipality":"Liperi","hva":"Pohjois-Karjalan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":"Mitoitus 1,6 (OVS)"},{"id":105,"sheet":"Lastensuojelu","company":"Humana","unit":"Niittysara 1","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Liminka","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":106,"sheet":"Lastensuojelu","company":"Humana","unit":"Niittysara 2","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Liminka","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":107,"sheet":"Lastensuojelu","company":"Humana","unit":"Luotsiväylä Luode","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Lieto","hva":"Varsinais-Suomen hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":""},{"id":108,"sheet":"Lastensuojelu","company":"Humana","unit":"Luotsiväylä Vuoksi","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Lieto","hva":"Varsinais-Suomen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":109,"sheet":"Lastensuojelu","company":"Humana","unit":"Kissanminttu","subType":"Lastensuojelu","serviceLevel":"Perustason laitospalvelu","municipality":"Lempäälä","hva":"Pirkanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":110,"sheet":"Lastensuojelu","company":"Validia","unit":"Lappeenrannan Validia-koti","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Lappeenranta","hva":"Etelä-Karjalan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":111,"sheet":"Lastensuojelu","company":"Humana","unit":"Mäki-Marttila","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Laihia","hva":"Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":112,"sheet":"Lastensuojelu","company":"Humana","unit":"Namika 1","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Lahti","hva":"Päijät-Hämeen hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":"Myös jälkihuollon palvelu"},{"id":113,"sheet":"Lastensuojelu","company":"Humana","unit":"Namika 2","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Lahti","hva":"Päijät-Hämeen hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":""},{"id":114,"sheet":"Lastensuojelu","company":"Validia","unit":"Nastolan Validia-koti","subType":"Lastensuojelu","serviceLevel":"Perustason laitospalvelu","municipality":"Lahti","hva":"Päijät-Hämeen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":115,"sheet":"Lastensuojelu","company":"Humana","unit":"Valokin koulu","subType":"Lastensuojelu","serviceLevel":"Koulupalvelu","municipality":"Kurikka","hva":"Etelä-Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":116,"sheet":"Lastensuojelu","company":"Humana","unit":"Valokki 1","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Kurikka","hva":"Etelä-Pohjanmaan hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":""},{"id":117,"sheet":"Lastensuojelu","company":"Humana","unit":"Valokki 2","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Kurikka","hva":"Etelä-Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":118,"sheet":"Lastensuojelu","company":"Humana","unit":"Valokki 3","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Kurikka","hva":"Etelä-Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":119,"sheet":"Lastensuojelu","company":"Humana","unit":"Niemelänniitty 1","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Kempele","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":"Henkilöstöä lasta kohden 1,8 (OVS)"},{"id":120,"sheet":"Lastensuojelu","company":"Humana","unit":"Niemelänniitty 2","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Kempele","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":"Henkilöstöä lasta kohden 1,8 (OVS)"},{"id":121,"sheet":"Lastensuojelu","company":"Humana","unit":"Niemelänniitty 3","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Kempele","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"4","usablePlaces":"","notes":"Henkilöstöä lasta kohden 2,5 (OVS)"},{"id":122,"sheet":"Lastensuojelu","company":"Humana","unit":"Nikkarinharju (Oksa 1)","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Kangasala","hva":"Pirkanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":123,"sheet":"Lastensuojelu","company":"Humana","unit":"Nikkarinharju (Oksa 2)","subType":"Lastensuojelu","serviceLevel":"Perustason laitospalvelu","municipality":"Kangasala","hva":"Pirkanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":124,"sheet":"Lastensuojelu","company":"Humana","unit":"Nuorisokoti Tikki (Neppari)","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Kaarina","hva":"Varsinais-Suomen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":"Jäänyt ulos Uudenmaa"},{"id":125,"sheet":"Lastensuojelu","company":"Humana","unit":"Nuorisokoti Tikki (Sauma)","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Kaarina","hva":"Varsinais-Suomen hyvinvointialue","publicPlaces":"5","usablePlaces":"","notes":""},{"id":126,"sheet":"Lastensuojelu","company":"Humana","unit":"Aisa","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Jyväskylä","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"5","usablePlaces":"","notes":""},{"id":127,"sheet":"Lastensuojelu","company":"Humana","unit":"Akseli","subType":"Lastensuojelu","serviceLevel":"Erityistason intensiivisen tuen laitospalvelu","municipality":"Jyväskylä","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":128,"sheet":"Lastensuojelu","company":"Humana","unit":"Aura","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Jyväskylä","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":129,"sheet":"Lastensuojelu","company":"Humana","unit":"Nuutinkolo 1","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Jyväskylä","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":130,"sheet":"Lastensuojelu","company":"Humana","unit":"Nuutinkolo 2","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Jyväskylä","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":131,"sheet":"Lastensuojelu","company":"Humana","unit":"Sähäkän nuorisokoti","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Jyväskylä","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":132,"sheet":"Lastensuojelu","company":"Validia","unit":"Halssilan Validia-koti","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Jyväskylä","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":133,"sheet":"Lastensuojelu","company":"Validia","unit":"Keljonkankaan Validia-koti","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Jyväskylä","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":134,"sheet":"Lastensuojelu","company":"Validia","unit":"Korpilahden Validia-koti","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Jyväskylä","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":135,"sheet":"Lastensuojelu","company":"Validia","unit":"Kukkulan Validia-koti","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Jyväskylä","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":136,"sheet":"Lastensuojelu","company":"Validia","unit":"Vaajakosken Validia-koti","subType":"Lastensuojelu","serviceLevel":"Perustason laitospalvelu","municipality":"Jyväskylä","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":137,"sheet":"Lastensuojelu","company":"Humana","unit":"Pihakoivu (Taimi)","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Ilmajoki","hva":"Etelä-Pohjanmaan hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":""},{"id":138,"sheet":"Lastensuojelu","company":"Humana","unit":"Pihakoivu (Tähkä)","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Ilmajoki","hva":"Etelä-Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":139,"sheet":"Lastensuojelu","company":"Humana","unit":"Pihakoivu (Verso)","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Ilmajoki","hva":"Etelä-Pohjanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":140,"sheet":"Lastensuojelu","company":"Humana","unit":"Humana Vaahterakangas 1","subType":"Lastensuojelu","serviceLevel":"Erityistason intensiivisen tuen laitospalvelu","municipality":"Iisalmi","hva":"Pohjois-Savon hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":"Mitoitus 1,6 (OVS)"},{"id":141,"sheet":"Lastensuojelu","company":"Humana","unit":"Humana Vaahterakangas 2","subType":"Lastensuojelu","serviceLevel":"Erityistason intensiivisen tuen laitospalvelu","municipality":"Iisalmi","hva":"Pohjois-Savon hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":"Mitoitus 1,6 (OVS)"},{"id":142,"sheet":"Lastensuojelu","company":"Validia","unit":"Lammin Validia-koti","subType":"Lastensuojelu","serviceLevel":"Perustason laitospalvelu","municipality":"Hämeenlinna","hva":"Kanta-Hämeen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":143,"sheet":"Lastensuojelu","company":"Validia","unit":"Hämeenkyrön Validia-koti","subType":"Lastensuojelu","serviceLevel":"Perustason laitospalvelu","municipality":"Hämeenkyrö","hva":"Pirkanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":144,"sheet":"Lastensuojelu","company":"Validia","unit":"Huittisten Validia-koti","subType":"Lastensuojelu","serviceLevel":"Ei toimintaa tällä hetkellä","municipality":"Huittinen","hva":"Satakunnan hyvinvointialue","publicPlaces":"6","usablePlaces":"","notes":"Mahdollinen tuleva EHO-yksikkö"},{"id":145,"sheet":"Lastensuojelu","company":"Humana","unit":"Nuorisokoti Satama","subType":"Lastensuojelu","serviceLevel":"Erityistason intensiivisen tuen laitospalvelu","municipality":"Helsinki","hva":"Helsingin kaupunki","publicPlaces":"6","usablePlaces":"","notes":""},{"id":146,"sheet":"Lastensuojelu","company":"Validia","unit":"Kivikon Validia-koti","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Helsinki","hva":"Helsingin kaupunki","publicPlaces":"6","usablePlaces":"","notes":""},{"id":147,"sheet":"Lastensuojelu","company":"Humana","unit":"Aalto","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Hankasalmi","hva":"Keski-Suomen hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":148,"sheet":"Lastensuojelu","company":"Humana","unit":"Hirvikallion nuorisokoti 1","subType":"Lastensuojelu","serviceLevel":"Perustason laitospalvelu","municipality":"Espoo","hva":"Länsi-Uudenmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":149,"sheet":"Lastensuojelu","company":"Humana","unit":"Hirvikallion nuorisokoti 2","subType":"Lastensuojelu","serviceLevel":"Perustason laitospalvelu","municipality":"Espoo","hva":"Länsi-Uudenmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":150,"sheet":"Lastensuojelu","company":"Humana","unit":"Raide 1","subType":"Lastensuojelu","serviceLevel":"Perustason laitospalvelu","municipality":"Akaa","hva":"Pirkanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":151,"sheet":"Lastensuojelu","company":"Humana","unit":"Raide 2","subType":"Lastensuojelu","serviceLevel":"Vaativan tason laitospalvelu","municipality":"Akaa","hva":"Pirkanmaan hyvinvointialue","publicPlaces":"5","usablePlaces":"","notes":""},{"id":152,"sheet":"Lastensuojelu","company":"Humana","unit":"Raide 3","subType":"Lastensuojelu","serviceLevel":"Erityistason laitospalvelu","municipality":"Akaa","hva":"Pirkanmaan hyvinvointialue","publicPlaces":"7","usablePlaces":"","notes":""},{"id":153,"sheet":"MT & Päihde","company":"Humana","unit":"Humana Karhun Kranni","subType":"MT&P","serviceLevel":"Asumispalvelu","municipality":"Seinäjoki","hva":"Etelä-Pohjanmaan hyvinvointialue","publicPlaces":"30","usablePlaces":"","notes":""},{"id":154,"sheet":"MT & Päihde","company":"Humana","unit":"Humana Karttusenranta","subType":"MT&P","serviceLevel":"Asumispalvelu","municipality":"Lapua","hva":"Etelä-Pohjanmaan hyvinvointialue","publicPlaces":"17","usablePlaces":"","notes":""},{"id":155,"sheet":"MT & Päihde","company":"Humana","unit":"Humana Krannin Tupa","subType":"MT&P","serviceLevel":"Asumispalvelu","municipality":"Seinäjoki","hva":"Etelä-Pohjanmaan hyvinvointialue","publicPlaces":"?","usablePlaces":"","notes":""},{"id":156,"sheet":"MT & Päihde","company":"Humana","unit":"Humana Oskelakoti","subType":"MT&P","serviceLevel":"Asumispalvelu","municipality":"Helsinki","hva":"Helsingin kaupunki","publicPlaces":"12","usablePlaces":"","notes":""},{"id":157,"sheet":"MT & Päihde","company":"Humana","unit":"Humana Kuvernöörintie","subType":"MT&P","serviceLevel":"Asumispalvelu","municipality":"Helsinki","hva":"Helsingin kaupunki","publicPlaces":"10","usablePlaces":"","notes":""},{"id":158,"sheet":"MT & Päihde","company":"Humana","unit":"Humana Alppikylä, tuettu asuminen","subType":"MT&P","serviceLevel":"Tuettu asuminen","municipality":"Helsinki","hva":"Helsingin kaupunki","publicPlaces":"6","usablePlaces":"","notes":""},{"id":159,"sheet":"MT & Päihde","company":"Humana","unit":"Humana Arkipäivä","subType":"MT&P","serviceLevel":"Asumispalvelu","municipality":"Tornio","hva":"Lapin hyvinvointialue","publicPlaces":"27","usablePlaces":"","notes":""},{"id":160,"sheet":"MT & Päihde","company":"Humana","unit":"Humana Harmonia","subType":"MT&P","serviceLevel":"Asumispalvelu","municipality":"Kemi","hva":"Lapin hyvinvointialue","publicPlaces":"15","usablePlaces":"","notes":""},{"id":161,"sheet":"MT & Päihde","company":"Humana","unit":"Humana Ankkuri","subType":"MT&P","serviceLevel":"Asumispalvelu","municipality":"Tampere","hva":"Pirkanmaan hyvinvointialue","publicPlaces":"18","usablePlaces":"","notes":""},{"id":162,"sheet":"MT & Päihde","company":"Humana","unit":"Humana Toivontupa","subType":"MT&P","serviceLevel":"Asumispalvelu","municipality":"Ylivieska","hva":"Pohjois-Pohjanmaan hyvinvointialue","publicPlaces":"19","usablePlaces":"","notes":""},{"id":163,"sheet":"MT & Päihde","company":"Humana","unit":"Humana Helmi-yhteisö","subType":"MT&P","serviceLevel":"Asumispalvelu","municipality":"Vantaa","hva":"Vantaan ja Keravan hyvinvointialue","publicPlaces":"10","usablePlaces":"","notes":""},{"id":164,"sheet":"MT & Päihde","company":"Humana","unit":"Humana Tuulenvire","subType":"MT&P","serviceLevel":"Asumispalvelu","municipality":"Aura","hva":"Varsinais-Suomen hyvinvointialue","publicPlaces":"21","usablePlaces":"","notes":""}]};
+
+    // --- Color & Label Configuration ---
+    const BIZ_META = {
+      'Lastensuojelu': { label: 'Child Welfare', fi: 'Lastensuojelu', color: '#d97706', soft: 'rgba(217,119,6,0.16)' },
+      'Vammaiset':     { label: 'Disability Care', fi: 'Vammaiset', color: '#0d9488', soft: 'rgba(13,148,136,0.16)' },
+      'MT & Päihde':   { label: 'Mental Health & Substance', fi: 'MT & Päihde', color: '#e11d48', soft: 'rgba(225,29,72,0.16)' }
+    };
+    const COMPANY_META = {
+      'Humana':  { label: 'Humana', color: '#2563eb', soft: 'rgba(37,99,235,0.16)', shape: 'circle' },
+      'Validia': { label: 'Validia', color: '#ea580c', soft: 'rgba(234,88,12,0.16)', shape: 'diamond' }
+    };
+    const SUBTYPE_HINTS = {
+      'KEVA': 'Intellectual Disability (KEVA)',
+      'VPL': 'Severe Disability Services (VPL)',
+      'MONA': 'Multi-need / Complex Care (MONA)',
+      'VPL (tuleva MONA)': 'VPL (transitioning to MONA)',
+      'VPL; ikääntyneet': 'VPL & Elderly Care',
+      'Lastensuojelu': 'Child Welfare',
+      'MT&P': 'Mental Health & Substance Abuse'
+    };
+
+    const MAJOR_LABELS = new Set([
+      'Helsinki', 'Tampere', 'Turku', 'Oulu', 'Jyväskylä', 'Vaasa',
+      'Rovaniemi', 'Kuopio', 'Lahti', 'Joensuu', 'Pori', 'Lappeenranta',
+      'Seinäjoki', 'Kajaani', 'Mikkeli', 'Kokkola', 'Kouvola', 'Tornio', 'Ylivieska'
+    ]);
+
+    const PRESETS = {
+      all:        { x: 0,   y: 0,    w: 664, h: 1128 },
+      capital:    { x: 235, y: 1005, w: 115, h: 95 },
+      turku:      { x: 140, y: 988,  w: 90,  h: 75 },
+      tampere:    { x: 185, y: 882,  w: 130, h: 112 },
+      central:    { x: 310, y: 690,  w: 195, h: 255 },
+      west_north: { x: 120, y: 415,  w: 300, h: 430 }
+    };
+
+    // --- App State ---
+    const state = {
+      view: 'map',
+      search: '',
+      company: 'ALL',
+      businesses: new Set(['Lastensuojelu', 'Vammaiset', 'MT & Päihde']),
+      hvaFilter: 'ALL',
+      subTypeFilter: 'ALL',
+      displayMode: 'cluster',   // 'cluster' | 'units'
+      colorBy: 'business',      // 'business' | 'company'
+      choropleth: false,
+      selectedType: null,       // null | 'municipality' | 'hva' | 'unit'
+      selectedKey: null,
+      sortCol: 'municipality',
+      sortDir: 'asc',
+      vb: { x: 0, y: 0, w: 664, h: 1128 }
+    };
+
+    const BASE_W = 664, BASE_H = 1128;
+    const svg = document.getElementById('finlandSvg');
+    const hvaLayer = document.getElementById('hvaLayer');
+    const kuntaHighlightLayer = document.getElementById('kuntaHighlightLayer');
+    const labelLayer = document.getElementById('labelLayer');
+    const markerLayer = document.getElementById('markerLayer');
+    const tooltip = document.getElementById('mapTooltip');
+
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    function svgEl(tag, attrs = {}) {
+      const el = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      return el;
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    }
+
+    function parsePlaces(val) {
+      const n = parseInt(val, 10);
+      return Number.isFinite(n) ? n : 0;
+    }
+
+    // --- Populate Dropdowns ---
+    function initDropdowns() {
+      const hvaSel = document.getElementById('hvaSelect');
+      const sortedHvas = [...MAP_DATA.hvas].sort((a, b) => a.name.localeCompare(b.name, 'fi'));
+      const hvaCounts = {};
+      MAP_DATA.units.forEach(u => { hvaCounts[u.hva] = (hvaCounts[u.hva] || 0) + 1; });
+      for (const h of sortedHvas) {
+        const opt = document.createElement('option');
+        opt.value = h.name;
+        const cnt = hvaCounts[h.name] || 0;
+        opt.textContent = `${h.name} (${cnt})`;
+        hvaSel.appendChild(opt);
+      }
+
+      const subSel = document.getElementById('subTypeSelect');
+      const subCounts = {};
+      MAP_DATA.units.forEach(u => { subCounts[u.subType] = (subCounts[u.subType] || 0) + 1; });
+      Object.keys(subCounts).sort((a, b) => a.localeCompare(b, 'fi')).forEach(st => {
+        const opt = document.createElement('option');
+        opt.value = st;
+        opt.textContent = `${st} (${subCounts[st]})`;
+        subSel.appendChild(opt);
+      });
+    }
+
+    // --- Build Static Base County Layer ---
+    const hvaPathMap = new Map();
+    function initBaseMap() {
+      hvaLayer.innerHTML = '';
+      for (const h of MAP_DATA.hvas) {
+        const p = svgEl('path', {
+          d: h.d,
+          class: 'hva-poly',
+          'data-hva': h.name,
+          fill: 'var(--card)',
+          stroke: 'var(--border)',
+          'stroke-width': '1',
+          'vector-effect': 'non-scaling-stroke'
+        });
+        p.addEventListener('mouseenter', (e) => onHvaHover(h, e));
+        p.addEventListener('mousemove', moveTooltip);
+        p.addEventListener('mouseleave', hideTooltip);
+        p.addEventListener('click', () => {
+          if (didDrag) return;
+          if (state.selectedType === 'hva' && state.selectedKey === h.name) {
+            clearSelection();
+          } else {
+            state.selectedType = 'hva';
+            state.selectedKey = h.name;
+            renderAll();
+          }
+        });
+        hvaLayer.appendChild(p);
+        hvaPathMap.set(h.name, p);
+      }
+    }
+
+    // --- Filtering ---
+    function getFilteredUnits() {
+      const q = state.search.trim().toLowerCase();
+      return MAP_DATA.units.filter(u => {
+        if (state.company !== 'ALL' && u.company !== state.company) return false;
+        if (!state.businesses.has(u.sheet)) return false;
+        if (state.hvaFilter !== 'ALL' && u.hva !== state.hvaFilter) return false;
+        if (state.subTypeFilter !== 'ALL' && u.subType !== state.subTypeFilter) return false;
+        if (q) {
+          const hay = `${u.unit} ${u.company} ${u.sheet} ${u.subType} ${u.serviceLevel} ${u.municipality} ${u.hva} ${u.notes}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function getDisplayUnitsForSidebar(filtered) {
+      if (state.selectedType === 'municipality') {
+        return filtered.filter(u => u.municipality === state.selectedKey);
+      }
+      if (state.selectedType === 'hva') {
+        return filtered.filter(u => u.hva === state.selectedKey);
+      }
+      if (state.selectedType === 'unit') {
+        const target = filtered.find(u => u.id === state.selectedKey);
+        if (target) return filtered.filter(u => u.municipality === target.municipality);
+      }
+      return filtered;
+    }
+
+    // --- SVG Pie / Donut Helper ---
+    function buildPieSlicePath(cx, cy, r, startAngle, endAngle) {
+      const x1 = cx + r * Math.cos(startAngle);
+      const y1 = cy + r * Math.sin(startAngle);
+      const x2 = cx + r * Math.cos(endAngle);
+      const y2 = cy + r * Math.sin(endAngle);
+      const largeArc = (endAngle - startAngle) > Math.PI ? 1 : 0;
+      return `M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r.toFixed(2)} ${r.toFixed(2)} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`;
+    }
+
+    function getUnitColor(u) {
+      return state.colorBy === 'company' ? COMPANY_META[u.company].color : BIZ_META[u.sheet].color;
+    }
+
+    function markerScale() {
+      const zoom = BASE_H / state.vb.h;
+      return Math.pow(1 / zoom, 0.78);
+    }
+
+    // --- Render Map ---
+    function renderMap(filtered) {
+      const k = markerScale();
+      const zoom = BASE_H / state.vb.h;
+
+      // Aggregate by HVA and Municipality
+      const byHva = new Map();
+      const byCity = new Map();
+      for (const u of filtered) {
+        if (!byHva.has(u.hva)) byHva.set(u.hva, []);
+        byHva.get(u.hva).push(u);
+        if (!byCity.has(u.municipality)) byCity.set(u.municipality, []);
+        byCity.get(u.municipality).push(u);
+      }
+
+      const maxHvaCount = Math.max(1, ...Array.from(byHva.values()).map(arr => arr.length));
+
+      // 1. Style HVA polygons
+      for (const h of MAP_DATA.hvas) {
+        const p = hvaPathMap.get(h.name);
+        const list = byHva.get(h.name) || [];
+        const isSelectedHva = (state.selectedType === 'hva' && state.selectedKey === h.name) || state.hvaFilter === h.name;
+
+        if (isSelectedHva) {
+          p.setAttribute('fill', 'color-mix(in srgb, var(--primary) 18%, var(--card))');
+          p.setAttribute('stroke', 'var(--primary)');
+          p.setAttribute('stroke-width', '1.8');
+        } else if (state.choropleth && list.length > 0) {
+          const intensity = Math.round(12 + (list.length / maxHvaCount) * 44);
+          const tint = state.colorBy === 'company' ? '#2563eb' : '#0d9488';
+          p.setAttribute('fill', `color-mix(in srgb, ${tint} ${intensity}%, var(--card))`);
+          p.setAttribute('stroke', 'var(--border)');
+          p.setAttribute('stroke-width', '1');
+        } else {
+          p.setAttribute('fill', 'var(--card)');
+          p.setAttribute('stroke', 'var(--border)');
+          p.setAttribute('stroke-width', '1');
+        }
+      }
+
+      // 2. Highlight active municipality polygon if selected
+      kuntaHighlightLayer.innerHTML = '';
+      let activeCityName = null;
+      if (state.selectedType === 'municipality') {
+        activeCityName = state.selectedKey;
+      } else if (state.selectedType === 'unit') {
+        const found = filtered.find(u => u.id === state.selectedKey);
+        if (found) activeCityName = found.municipality;
+      }
+      if (activeCityName && MAP_DATA.kuntas[activeCityName]) {
+        const kp = svgEl('path', {
+          d: MAP_DATA.kuntas[activeCityName].d,
+          fill: 'color-mix(in srgb, var(--primary) 22%, transparent)',
+          stroke: 'var(--primary)',
+          'stroke-width': '1.8',
+          'vector-effect': 'non-scaling-stroke',
+          'pointer-events': 'none'
+        });
+        kuntaHighlightLayer.appendChild(kp);
+      }
+
+      // 3. Render City Labels & Markers
+      labelLayer.innerHTML = '';
+      markerLayer.innerHTML = '';
+
+      // Sort cities so larger/selected cities render on top
+      const citiesSorted = Array.from(byCity.entries()).sort((a, b) => {
+        if (a[0] === activeCityName) return 1;
+        if (b[0] === activeCityName) return -1;
+        return a[1].length - b[1].length;
+      });
+
+      if (state.displayMode === 'cluster') {
+        for (const [cityName, list] of citiesSorted) {
+          const geo = MAP_DATA.kuntas[cityName];
+          if (!geo) continue;
+          const count = list.length;
+          const isSelected = cityName === activeCityName;
+          const baseR = (7.2 + Math.sqrt(count) * 3.1) * k;
+
+          const g = svgEl('g', { class: 'marker-group' });
+
+          // Halo
+          g.appendChild(svgEl('circle', {
+            cx: geo.cx, cy: geo.cy, r: (baseR + 4.5 * k).toFixed(2),
+            fill: 'var(--primary)',
+            opacity: isSelected ? '0.28' : '0',
+            class: 'marker-halo'
+          }));
+
+          // Breakdown segments
+          const counts = {};
+          const keys = state.colorBy === 'company'
+            ? ['Humana', 'Validia']
+            : ['Lastensuojelu', 'Vammaiset', 'MT & Päihde'];
+          for (const u of list) {
+            const key = state.colorBy === 'company' ? u.company : u.sheet;
+            counts[key] = (counts[key] || 0) + 1;
+          }
+          const activeKeys = keys.filter(key => counts[key] > 0);
+
+          if (activeKeys.length === 1) {
+            const col = state.colorBy === 'company' ? COMPANY_META[activeKeys[0]].color : BIZ_META[activeKeys[0]].color;
+            g.appendChild(svgEl('circle', {
+              cx: geo.cx, cy: geo.cy, r: baseR.toFixed(2),
+              fill: col,
+              stroke: isSelected ? 'var(--foreground)' : 'var(--card)',
+              'stroke-width': (isSelected ? 2.2 : 1.5) * k
+            }));
+          } else {
+            let start = -Math.PI / 2;
+            for (const key of activeKeys) {
+              const frac = counts[key] / count;
+              const end = start + frac * Math.PI * 2;
+              const col = state.colorBy === 'company' ? COMPANY_META[key].color : BIZ_META[key].color;
+              g.appendChild(svgEl('path', {
+                d: buildPieSlicePath(geo.cx, geo.cy, baseR, start, end),
+                fill: col
+              }));
+              start = end;
+            }
+            // Outer ring stroke
+            g.appendChild(svgEl('circle', {
+              cx: geo.cx, cy: geo.cy, r: baseR.toFixed(2),
+              fill: 'none',
+              stroke: isSelected ? 'var(--foreground)' : 'var(--card)',
+              'stroke-width': (isSelected ? 2.2 : 1.5) * k
+            }));
+          }
+
+          // Inner badge circle for crisp count readability
+          const innerR = baseR * 0.56;
+          g.appendChild(svgEl('circle', {
+            cx: geo.cx, cy: geo.cy, r: innerR.toFixed(2),
+            fill: 'var(--card)',
+            opacity: '0.94'
+          }));
+
+          const fontSize = Math.max(9.5, Math.min(13.5, 9 + Math.sqrt(count) * 1.1)) * k;
+          const txt = svgEl('text', {
+            x: geo.cx, y: (geo.cy + fontSize * 0.36).toFixed(2),
+            'text-anchor': 'middle',
+            'font-size': fontSize.toFixed(2),
+            'font-weight': '700',
+            fill: 'var(--foreground)'
+          });
+          txt.textContent = String(count);
+          g.appendChild(txt);
+
+          g.addEventListener('mouseenter', (e) => onCityHover(cityName, list, e));
+          g.addEventListener('mousemove', moveTooltip);
+          g.addEventListener('mouseleave', hideTooltip);
+          g.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (didDrag) return;
+            state.selectedType = 'municipality';
+            state.selectedKey = cityName;
+            renderAll();
+          });
+          g.addEventListener('dblclick', (e) => {
+            e.stopPropagation();
+            zoomToBox(geo.bb, 36);
+          });
+
+          markerLayer.appendChild(g);
+
+          // City Label
+          const showLabel = isSelected || zoom >= 2.1 || (MAJOR_LABELS.has(cityName) && count >= 2) || (count >= 4 && zoom >= 1.2);
+          if (showLabel) {
+            const lfs = 11.5 * k;
+            const lbl = svgEl('text', {
+              x: (geo.cx + baseR + 3.5 * k).toFixed(2),
+              y: (geo.cy + lfs * 0.34).toFixed(2),
+              'font-size': lfs.toFixed(2),
+              'font-weight': isSelected ? '700' : '500',
+              fill: 'var(--foreground)',
+              class: 'city-label'
+            });
+            lbl.textContent = cityName;
+            labelLayer.appendChild(lbl);
+          }
+        }
+      } else {
+        // Individual Units Mode (deterministic spiral around each municipality centroid)
+        for (const [cityName, list] of citiesSorted) {
+          const geo = MAP_DATA.kuntas[cityName];
+          if (!geo) continue;
+
+          // Sort units inside city by company then business area for neat visual grouping
+          const ordered = [...list].sort((a, b) =>
+            a.company.localeCompare(b.company) || a.sheet.localeCompare(b.sheet) || a.unit.localeCompare(b.unit, 'fi')
+          );
+
+          const pinR = 4.6 * k;
+          const step = (ordered.length > 1 ? 5.6 : 0) * k;
+
+          // Subtle center dot & label when multiple units
+          if (ordered.length > 1 && zoom >= 1.8) {
+            labelLayer.appendChild(svgEl('circle', {
+              cx: geo.cx, cy: geo.cy, r: (2 * k).toFixed(2),
+              fill: 'var(--muted-foreground)', opacity: '0.45', 'pointer-events': 'none'
+            }));
+          }
+
+          ordered.forEach((u, idx) => {
+            let ux = geo.cx, uy = geo.cy;
+            if (ordered.length > 1) {
+              const angle = idx * 2.399963229728653; // golden angle
+              const dist = step * Math.sqrt(idx + 0.7);
+              ux = geo.cx + Math.cos(angle) * dist;
+              uy = geo.cy + Math.sin(angle) * dist;
+            }
+
+            const isUnitSel = state.selectedType === 'unit' && state.selectedKey === u.id;
+            const col = getUnitColor(u);
+            const g = svgEl('g', { class: 'marker-group' });
+
+            if (isUnitSel) {
+              g.appendChild(svgEl('circle', {
+                cx: ux.toFixed(2), cy: uy.toFixed(2), r: (pinR * 2.1).toFixed(2),
+                fill: col, opacity: '0.28'
+              }));
+            }
+
+            if (u.company === 'Humana') {
+              g.appendChild(svgEl('circle', {
+                cx: ux.toFixed(2), cy: uy.toFixed(2), r: (isUnitSel ? pinR * 1.35 : pinR).toFixed(2),
+                fill: col,
+                stroke: isUnitSel ? 'var(--foreground)' : 'var(--card)',
+                'stroke-width': (isUnitSel ? 2 : 1.1) * k
+              }));
+            } else {
+              // Diamond for Validia
+              const dr = (isUnitSel ? pinR * 1.45 : pinR * 1.15);
+              const pts = `${ux.toFixed(2)},${(uy - dr).toFixed(2)} ${(ux + dr).toFixed(2)},${uy.toFixed(2)} ${ux.toFixed(2)},${(uy + dr).toFixed(2)} ${(ux - dr).toFixed(2)},${uy.toFixed(2)}`;
+              g.appendChild(svgEl('polygon', {
+                points: pts,
+                fill: col,
+                stroke: isUnitSel ? 'var(--foreground)' : 'var(--card)',
+                'stroke-width': (isUnitSel ? 2 : 1.1) * k,
+                'stroke-linejoin': 'round'
+              }));
+            }
+
+            g.addEventListener('mouseenter', (e) => onUnitHover(u, e));
+            g.addEventListener('mousemove', moveTooltip);
+            g.addEventListener('mouseleave', hideTooltip);
+            g.addEventListener('click', (e) => {
+              e.stopPropagation();
+              if (didDrag) return;
+              state.selectedType = 'unit';
+              state.selectedKey = u.id;
+              renderAll();
+            });
+
+            markerLayer.appendChild(g);
+          });
+
+          const showLabel = cityName === activeCityName || zoom >= 2.2 || (MAJOR_LABELS.has(cityName) && list.length >= 3);
+          if (showLabel) {
+            const spreadR = list.length > 1 ? step * Math.sqrt(list.length) + 7 * k : 8 * k;
+            const lfs = 11.5 * k;
+            const lbl = svgEl('text', {
+              x: (geo.cx + spreadR).toFixed(2),
+              y: (geo.cy + lfs * 0.35).toFixed(2),
+              'font-size': lfs.toFixed(2),
+              'font-weight': cityName === activeCityName ? '700' : '500',
+              fill: 'var(--foreground)',
+              class: 'city-label'
+            });
+            lbl.textContent = cityName;
+            labelLayer.appendChild(lbl);
+          }
+        }
+      }
+    }
+
+    // --- Tooltips ---
+    function showTooltip(html, e) {
+      tooltip.innerHTML = html;
+      tooltip.classList.remove('hidden');
+      moveTooltip(e);
+    }
+    function moveTooltip(e) {
+      if (tooltip.classList.contains('hidden')) return;
+      const pad = 14;
+      const rect = tooltip.getBoundingClientRect();
+      let left = e.clientX + pad;
+      let top = e.clientY + pad;
+      if (left + rect.width > window.innerWidth - 10) left = e.clientX - rect.width - pad;
+      if (top + rect.height > window.innerHeight - 10) top = e.clientY - rect.height - pad;
+      tooltip.style.left = Math.max(8, left) + 'px';
+      tooltip.style.top = Math.max(8, top) + 'px';
+    }
+    function hideTooltip() {
+      tooltip.classList.add('hidden');
+    }
+
+    function onCityHover(cityName, list, e) {
+      const hum = list.filter(u => u.company === 'Humana').length;
+      const val = list.filter(u => u.company === 'Validia').length;
+      const places = list.reduce((acc, u) => acc + parsePlaces(u.publicPlaces), 0);
+      const bizLines = ['Lastensuojelu', 'Vammaiset', 'MT & Päihde']
+        .map(b => ({ b, n: list.filter(u => u.sheet === b).length }))
+        .filter(x => x.n > 0)
+        .map(x => `<div class="flex items-center justify-between gap-3"><span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full" style="background:${BIZ_META[x.b].color}"></span>${BIZ_META[x.b].label}</span><strong class="tabular-nums">${x.n}</strong></div>`)
+        .join('');
+      const hvaName = list[0]?.hva || '';
+      showTooltip(`
+        <div class="font-semibold text-sm">${escapeHtml(cityName)}</div>
+        <div class="text-[var(--muted-foreground)] mb-2">${escapeHtml(hvaName)}</div>
+        <div class="grid grid-cols-3 gap-1.5 pb-2 mb-2 border-b border-[var(--card-border)] text-center">
+          <div class="rounded bg-[var(--background)] px-1.5 py-1"><div class="font-semibold tabular-nums">${list.length}</div><div class="text-[var(--muted-foreground)]">Units</div></div>
+          <div class="rounded bg-[var(--background)] px-1.5 py-1"><div class="font-semibold tabular-nums" style="color:#2563eb">${hum}</div><div class="text-[var(--muted-foreground)]">Humana</div></div>
+          <div class="rounded bg-[var(--background)] px-1.5 py-1"><div class="font-semibold tabular-nums" style="color:#ea580c">${val}</div><div class="text-[var(--muted-foreground)]">Validia</div></div>
+        </div>
+        <div class="space-y-1">${bizLines}</div>
+        <div class="mt-2 pt-1.5 border-t border-[var(--card-border)] flex items-center justify-between text-[var(--muted-foreground)]">
+          <span>Reported places: <strong class="text-[var(--foreground)] tabular-nums">${places.toLocaleString()}</strong></span>
+          <span>Click to inspect</span>
+        </div>
+      `, e);
+    }
+
+    function onUnitHover(u, e) {
+      const bm = BIZ_META[u.sheet];
+      const cm = COMPANY_META[u.company];
+      showTooltip(`
+        <div class="flex items-center gap-1.5 mb-1">
+          <span class="px-1.5 py-0.5 rounded font-semibold text-white" style="background:${cm.color}">${escapeHtml(u.company)}</span>
+          <span class="px-1.5 py-0.5 rounded font-medium" style="background:${bm.soft};color:${bm.color}">${escapeHtml(bm.label)}</span>
+        </div>
+        <div class="font-semibold text-sm leading-snug">${escapeHtml(u.unit)}</div>
+        <div class="text-[var(--muted-foreground)] mt-0.5">${escapeHtml(u.municipality)} · ${escapeHtml(u.hva)}</div>
+        <div class="mt-2 space-y-0.5 text-[var(--muted-foreground)]">
+          <div><strong class="text-[var(--foreground)]">Service:</strong> ${escapeHtml(u.serviceLevel)} (${escapeHtml(u.subType)})</div>
+          <div><strong class="text-[var(--foreground)]">Public places:</strong> ${escapeHtml(u.publicPlaces || '—')}${u.usablePlaces ? ` · <strong class="text-[var(--foreground)]">Usable:</strong> ${escapeHtml(u.usablePlaces)}` : ''}</div>
+          ${u.notes ? `<div class="pt-1 text-[var(--foreground)] italic">Note: ${escapeHtml(u.notes)}</div>` : ''}
+        </div>
+      `, e);
+    }
+
+    function onHvaHover(h, e) {
+      const list = getFilteredUnits().filter(u => u.hva === h.name);
+      const hum = list.filter(u => u.company === 'Humana').length;
+      const val = list.filter(u => u.company === 'Validia').length;
+      const places = list.reduce((acc, u) => acc + parsePlaces(u.publicPlaces), 0);
+      showTooltip(`
+        <div class="font-semibold text-sm">${escapeHtml(h.name)}</div>
+        <div class="text-[var(--muted-foreground)] mb-1.5">${escapeHtml(h.nameEn)}</div>
+        <div class="flex items-center justify-between gap-4">
+          <span>Matching units:</span><strong class="tabular-nums">${list.length}</strong>
+        </div>
+        ${list.length > 0 ? `
+          <div class="flex items-center justify-between gap-4 text-[var(--muted-foreground)]">
+            <span>Humana / Validia:</span><span class="tabular-nums"><strong style="color:#2563eb">${hum}</strong> / <strong style="color:#ea580c">${val}</strong></span>
+          </div>
+          <div class="flex items-center justify-between gap-4 text-[var(--muted-foreground)]">
+            <span>Reported places:</span><strong class="text-[var(--foreground)] tabular-nums">${places.toLocaleString()}</strong>
+          </div>
+        ` : `<div class="text-[var(--muted-foreground)] mt-1">No units matching current filters</div>`}
+      `, e);
+    }
+
+    // --- Render Legend ---
+    function renderLegend() {
+      const leg = document.getElementById('mapLegend');
+      let html = '';
+      if (state.colorBy === 'business') {
+        html += Object.values(BIZ_META).map(m =>
+          `<span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full" style="background:${m.color}"></span><span>${m.label}</span></span>`
+        ).join('');
+      } else {
+        html += `<span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full" style="background:#2563eb"></span><span>Humana</span></span>
+                 <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rotate-45" style="background:#ea580c"></span><span>Validia</span></span>`;
+      }
+      if (state.displayMode === 'units') {
+        html += `<span class="text-[var(--border)]">|</span>
+                 <span class="inline-flex items-center gap-1 text-[var(--muted-foreground)]"><span class="w-2.5 h-2.5 rounded-full border border-[var(--foreground)] inline-block"></span>Humana</span>
+                 <span class="inline-flex items-center gap-1 text-[var(--muted-foreground)]"><span class="w-2.5 h-2.5 rotate-45 border border-[var(--foreground)] inline-block"></span>Validia</span>`;
+      } else {
+        html += `<span class="text-[var(--border)]">|</span><span class="text-[var(--muted-foreground)]">Bubble size = units in city</span>`;
+      }
+      leg.innerHTML = html;
+    }
+
+    // --- Render KPIs & Sidebar ---
+    function renderSidebarAndKpis(filtered) {
+      // Global filtered KPIs (top-right bar)
+      const allHum = filtered.filter(u => u.company === 'Humana').length;
+      const allVal = filtered.filter(u => u.company === 'Validia').length;
+      const allCities = new Set(filtered.map(u => u.municipality)).size;
+      const allPlaces = filtered.reduce((a, u) => a + parsePlaces(u.publicPlaces), 0);
+
+      document.getElementById('kpiUnits').textContent = filtered.length;
+      document.getElementById('kpiHumana').textContent = allHum;
+      document.getElementById('kpiValidia').textContent = allVal;
+      document.getElementById('kpiCities').textContent = allCities;
+      document.getElementById('kpiPlaces').textContent = allPlaces.toLocaleString();
+
+      // Context-specific sidebar list
+      const list = getDisplayUnitsForSidebar(filtered);
+      const clearBtn = document.getElementById('clearSelectionBtn');
+      const titleEl = document.getElementById('sidebarTitle');
+      const subEl = document.getElementById('sidebarSubtitle');
+      const spotlight = document.getElementById('unitSpotlight');
+
+      if (state.selectedType === 'municipality') {
+        titleEl.textContent = `${state.selectedKey} (Municipality)`;
+        const hvaName = list[0]?.hva || MAP_DATA.units.find(u => u.municipality === state.selectedKey)?.hva || '';
+        subEl.textContent = hvaName;
+        clearBtn.classList.remove('hidden');
+        spotlight.classList.add('hidden');
+      } else if (state.selectedType === 'hva') {
+        titleEl.textContent = state.selectedKey;
+        const hObj = MAP_DATA.hvas.find(h => h.name === state.selectedKey);
+        subEl.textContent = hObj ? hObj.nameEn : 'Wellbeing Services County';
+        clearBtn.classList.remove('hidden');
+        spotlight.classList.add('hidden');
+      } else if (state.selectedType === 'unit') {
+        const u = filtered.find(item => item.id === state.selectedKey);
+        if (u) {
+          titleEl.textContent = `${u.municipality} — Selected Unit`;
+          subEl.textContent = u.hva;
+          clearBtn.classList.remove('hidden');
+          const bm = BIZ_META[u.sheet];
+          const cm = COMPANY_META[u.company];
+          spotlight.classList.remove('hidden');
+          spotlight.innerHTML = `
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="px-2 py-0.5 rounded-md text-xs font-semibold text-white" style="background:${cm.color}">${escapeHtml(u.company)}</span>
+                <span class="px-2 py-0.5 rounded-md text-xs font-medium" style="background:${bm.soft};color:${bm.color}">${escapeHtml(bm.label)} (${escapeHtml(bm.fi)})</span>
+              </div>
+              <button id="zoomToSelectedBtn" type="button" class="px-2 py-0.5 text-xs rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]">Zoom</button>
+            </div>
+            <h3 class="text-sm font-semibold mt-2">${escapeHtml(u.unit)}</h3>
+            <dl class="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
+              <div><dt class="text-[var(--muted-foreground)]">Municipality (Kunta)</dt><dd class="font-medium">${escapeHtml(u.municipality)}</dd></div>
+              <div><dt class="text-[var(--muted-foreground)]">Sub-type</dt><dd class="font-medium">${escapeHtml(SUBTYPE_HINTS[u.subType] || u.subType)}</dd></div>
+              <div class="col-span-2"><dt class="text-[var(--muted-foreground)]">Service Form / Level</dt><dd class="font-medium">${escapeHtml(u.serviceLevel)}</dd></div>
+              <div><dt class="text-[var(--muted-foreground)]">Public Places (OVS)</dt><dd class="font-medium tabular-nums">${escapeHtml(u.publicPlaces || '—')}</dd></div>
+              <div><dt class="text-[var(--muted-foreground)]">Usable Places (2.10.26)</dt><dd class="font-medium tabular-nums">${escapeHtml(u.usablePlaces || '—')}</dd></div>
+              ${u.notes ? `<div class="col-span-2 p-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)]"><dt class="text-[var(--muted-foreground)]">Notes / Additional Info</dt><dd class="font-medium mt-0.5">${escapeHtml(u.notes)}</dd></div>` : ''}
+            </dl>
+          `;
+          document.getElementById('zoomToSelectedBtn').addEventListener('click', () => {
+            const g = MAP_DATA.kuntas[u.municipality];
+            if (g) zoomToBox(g.bb, 36);
+          });
+        } else {
+          clearSelection(false);
+        }
+      } else {
+        titleEl.textContent = 'All Filtered Units';
+        subEl.textContent = 'Click any municipality, county, or unit marker to focus';
+        clearBtn.classList.add('hidden');
+        spotlight.classList.add('hidden');
+      }
+
+      // Sidebar summary numbers
+      const hum = list.filter(u => u.company === 'Humana').length;
+      const val = list.filter(u => u.company === 'Validia').length;
+      const cities = new Set(list.map(u => u.municipality)).size;
+      const places = list.reduce((a, u) => a + parsePlaces(u.publicPlaces), 0);
+      const humPct = list.length ? Math.round((hum / list.length) * 100) : 0;
+      const valPct = list.length ? 100 - humPct : 0;
+
+      document.getElementById('sumUnits').textContent = list.length;
+      document.getElementById('sumPlaces').textContent = places.toLocaleString();
+      document.getElementById('sumCities').textContent = `${cities} ${cities === 1 ? 'city' : 'cities'}`;
+      document.getElementById('sumHumana').textContent = hum;
+      document.getElementById('sumValidia').textContent = val;
+      document.getElementById('sumSplitPct').textContent = `${humPct}% / ${valPct}%`;
+      document.getElementById('barHumana').style.width = `${humPct}%`;
+      document.getElementById('barValidia').style.width = `${valPct}%`;
+
+      // Business strip
+      const bizStrip = document.getElementById('sidebarBizStrip');
+      bizStrip.innerHTML = ['Lastensuojelu', 'Vammaiset', 'MT & Päihde'].map(b => {
+        const cnt = list.filter(u => u.sheet === b).length;
+        const m = BIZ_META[b];
+        return `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-[var(--card-border)] bg-[var(--background)]">
+          <span class="w-2 h-2 rounded-full" style="background:${m.color}"></span>
+          <span>${m.label}:</span>
+          <strong class="tabular-nums">${cnt}</strong>
+        </span>`;
+      }).join('');
+
+      // Render Unit Cards
+      const container = document.getElementById('unitListContainer');
+      if (list.length === 0) {
+        container.innerHTML = `<div class="p-8 text-center text-xs text-[var(--muted-foreground)]">
+          No care units match your current filters. Try clearing search or enabling more business areas.
+        </div>`;
+        return;
+      }
+
+      const sorted = [...list].sort((a, b) =>
+        a.municipality.localeCompare(b.municipality, 'fi') ||
+        a.company.localeCompare(b.company) ||
+        a.unit.localeCompare(b.unit, 'fi')
+      );
+
+      container.innerHTML = sorted.map(u => {
+        const bm = BIZ_META[u.sheet];
+        const cm = COMPANY_META[u.company];
+        const isSel = state.selectedType === 'unit' && state.selectedKey === u.id;
+        return `
+          <button type="button" data-unit-id="${u.id}"
+            class="unit-row w-full text-left px-3.5 py-2.5 hover:bg-[var(--background)] transition-colors ${isSel ? 'bg-[var(--background)] ring-1 ring-inset ring-[var(--primary)]' : ''}">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="inline-flex items-center gap-1 text-xs font-semibold" style="color:${cm.color}">
+                    <span class="w-2 h-2 ${u.company === 'Humana' ? 'rounded-full' : 'rotate-45'} inline-block" style="background:${cm.color}"></span>
+                    ${escapeHtml(u.company)}
+                  </span>
+                  <span class="text-[var(--border)]">·</span>
+                  <span class="text-xs font-medium px-1.5 py-0.5 rounded" style="background:${bm.soft};color:${bm.color}">
+                    ${escapeHtml(bm.label)}
+                  </span>
+                  ${u.subType !== 'Lastensuojelu' && u.subType !== 'MT&P' ? `<span class="text-xs px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]">${escapeHtml(u.subType)}</span>` : ''}
+                </div>
+                <div class="text-xs font-semibold text-[var(--foreground)] mt-1 leading-snug">${escapeHtml(u.unit)}</div>
+                <div class="text-xs text-[var(--muted-foreground)] mt-0.5 truncate">${escapeHtml(u.serviceLevel)}</div>
+              </div>
+              <div class="shrink-0 text-right">
+                <div class="text-xs font-medium text-[var(--foreground)]">${escapeHtml(u.municipality)}</div>
+                <div class="text-xs text-[var(--muted-foreground)] tabular-nums mt-0.5">${escapeHtml(u.publicPlaces || '—')} pl.</div>
+              </div>
+            </div>
+            ${u.notes ? `<div class="mt-1.5 text-xs text-[var(--muted-foreground)] italic truncate">Note: ${escapeHtml(u.notes)}</div>` : ''}
+          </button>
+        `;
+      }).join('');
+
+      container.querySelectorAll('.unit-row').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = parseInt(btn.getAttribute('data-unit-id'), 10);
+          const u = MAP_DATA.units.find(x => x.id === id);
+          state.selectedType = 'unit';
+          state.selectedKey = id;
+          if (u && MAP_DATA.kuntas[u.municipality]) {
+            const g = MAP_DATA.kuntas[u.municipality];
+            // Pan smoothly if municipality is outside current viewBox
+            const inView = g.cx >= state.vb.x && g.cx <= state.vb.x + state.vb.w && g.cy >= state.vb.y && g.cy <= state.vb.y + state.vb.h;
+            if (!inView) zoomToBox(g.bb, 80);
+          }
+          renderAll();
+        });
+      });
+    }
+
+    // --- Render Table View ---
+    function renderTable(filtered) {
+      document.getElementById('tableCountLabel').textContent = `${filtered.length} units`;
+      const dir = state.sortDir === 'asc' ? 1 : -1;
+      const col = state.sortCol;
+      const sorted = [...filtered].sort((a, b) => {
+        if (col === 'publicPlaces' || col === 'usablePlaces') {
+          return (parsePlaces(a[col]) - parsePlaces(b[col])) * dir;
+        }
+        return String(a[col] || '').localeCompare(String(b[col] || ''), 'fi') * dir;
+      });
+
+      const tbody = document.getElementById('tableBody');
+      tbody.innerHTML = sorted.map(u => {
+        const bm = BIZ_META[u.sheet];
+        const cm = COMPANY_META[u.company];
+        return `
+          <tr data-unit-id="${u.id}" class="table-row hover:bg-[var(--background)] cursor-pointer transition-colors">
+            <td class="px-3 py-2 whitespace-nowrap font-semibold" style="color:${cm.color}">
+              <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 ${u.company === 'Humana' ? 'rounded-full' : 'rotate-45'}" style="background:${cm.color}"></span>${escapeHtml(u.company)}</span>
+            </td>
+            <td class="px-3 py-2 font-medium">${escapeHtml(u.unit)}</td>
+            <td class="px-3 py-2 whitespace-nowrap">
+              <span class="px-2 py-0.5 rounded font-medium" style="background:${bm.soft};color:${bm.color}">${escapeHtml(bm.label)}</span>
+            </td>
+            <td class="px-3 py-2 whitespace-nowrap text-[var(--muted-foreground)]">${escapeHtml(u.subType)}</td>
+            <td class="px-3 py-2">${escapeHtml(u.serviceLevel)}</td>
+            <td class="px-3 py-2 whitespace-nowrap font-medium">${escapeHtml(u.municipality)}</td>
+            <td class="px-3 py-2 text-[var(--muted-foreground)]">${escapeHtml(u.hva)}</td>
+            <td class="px-3 py-2 text-right tabular-nums">${escapeHtml(u.publicPlaces || '—')}</td>
+            <td class="px-3 py-2 text-right tabular-nums text-[var(--muted-foreground)]">${escapeHtml(u.usablePlaces || '—')}</td>
+            <td class="px-3 py-2 text-[var(--muted-foreground)] max-w-[220px] truncate" title="${escapeHtml(u.notes)}">${escapeHtml(u.notes || '')}</td>
+          </tr>
+        `;
+      }).join('');
+
+      tbody.querySelectorAll('.table-row').forEach(tr => {
+        tr.addEventListener('click', () => {
+          const id = parseInt(tr.getAttribute('data-unit-id'), 10);
+          const u = MAP_DATA.units.find(x => x.id === id);
+          state.selectedType = 'unit';
+          state.selectedKey = id;
+          switchView('map');
+          if (u && MAP_DATA.kuntas[u.municipality]) {
+            zoomToBox(MAP_DATA.kuntas[u.municipality].bb, 50);
+          }
+          renderAll();
+        });
+      });
+    }
+
+    // --- Update Filter UI States ---
+    function updateFilterUi() {
+      // Business buttons
+      document.querySelectorAll('.biz-btn').forEach(btn => {
+        const b = btn.getAttribute('data-biz');
+        const active = state.businesses.has(b);
+        btn.setAttribute('data-active', String(active));
+        if (active) {
+          btn.style.background = BIZ_META[b].soft;
+          btn.style.borderColor = BIZ_META[b].color;
+          btn.style.opacity = '1';
+        } else {
+          btn.style.background = 'var(--background)';
+          btn.style.borderColor = 'var(--border)';
+          btn.style.opacity = '0.5';
+        }
+      });
+
+      // Active filter count for reset button & mobile badge
+      let activeFilters = 0;
+      if (state.search.trim()) activeFilters++;
+      if (state.company !== 'ALL') activeFilters++;
+      if (state.businesses.size < 3) activeFilters++;
+      if (state.hvaFilter !== 'ALL') activeFilters++;
+      if (state.subTypeFilter !== 'ALL') activeFilters++;
+
+      document.getElementById('resetFiltersBtn').classList.toggle('hidden', activeFilters === 0);
+      const badge = document.getElementById('mobileFilterBadge');
+      badge.textContent = String(activeFilters);
+      badge.classList.toggle('hidden', activeFilters === 0);
+    }
+
+    function renderAll() {
+      updateFilterUi();
+      const filtered = getFilteredUnits();
+      renderLegend();
+      if (state.view === 'map') {
+        renderMap(filtered);
+        renderSidebarAndKpis(filtered);
+      } else {
+        renderTable(filtered);
+      }
+    }
+
+    function clearSelection(rerender = true) {
+      state.selectedType = null;
+      state.selectedKey = null;
+      if (rerender) renderAll();
+    }
+
+    // --- Pan & Zoom Engine ---
+    let animFrame = null;
+    function applyViewBox(vb) {
+      state.vb = vb;
+      svg.setAttribute('viewBox', `${vb.x.toFixed(2)} ${vb.y.toFixed(2)} ${vb.w.toFixed(2)} ${vb.h.toFixed(2)}`);
+      if (state.view === 'map') renderMap(getFilteredUnits());
+    }
+
+    function animateViewBox(target, duration = 300) {
+      if (animFrame) cancelAnimationFrame(animFrame);
+      const start = { ...state.vb };
+      const t0 = performance.now();
+      function step(now) {
+        const p = Math.min(1, (now - t0) / duration);
+        const ease = 1 - Math.pow(1 - p, 3);
+        applyViewBox({
+          x: start.x + (target.x - start.x) * ease,
+          y: start.y + (target.y - start.y) * ease,
+          w: start.w + (target.w - start.w) * ease,
+          h: start.h + (target.h - start.h) * ease
+        });
+        if (p < 1) animFrame = requestAnimationFrame(step);
+      }
+      animFrame = requestAnimationFrame(step);
+    }
+
+    function zoomToBox(bb, pad = 40) {
+      const [x0, y0, x1, y1] = bb;
+      let w = Math.max(70, (x1 - x0) + pad * 2);
+      let h = Math.max(95, (y1 - y0) + pad * 2);
+      const rect = svg.getBoundingClientRect();
+      const aspect = (rect.width > 10 && rect.height > 10) ? (rect.width / rect.height) : (BASE_W / BASE_H);
+      if (w / h > aspect) h = w / aspect; else w = h * aspect;
+      const cx = (x0 + x1) / 2;
+      const cy = (y0 + y1) / 2;
+      animateViewBox({ x: cx - w / 2, y: cy - h / 2, w, h });
+    }
+
+    function zoomByFactor(factor, clientX = null, clientY = null) {
+      const vb = state.vb;
+      let newW = Math.min(BASE_W * 1.15, Math.max(BASE_W / 14, vb.w * factor));
+      let newH = Math.min(BASE_H * 1.15, Math.max(BASE_H / 14, vb.h * factor));
+
+      let anchorX = vb.x + vb.w / 2;
+      let anchorY = vb.y + vb.h / 2;
+      if (clientX !== null && clientY !== null) {
+        const pt = svg.createSVGPoint();
+        pt.x = clientX; pt.y = clientY;
+        const ctm = svg.getScreenCTM();
+        if (ctm) {
+          const svgPt = pt.matrixTransform(ctm.inverse());
+          anchorX = svgPt.x;
+          anchorY = svgPt.y;
+        }
+      }
+      const rx = (anchorX - vb.x) / vb.w;
+      const ry = (anchorY - vb.y) / vb.h;
+      applyViewBox({
+        x: anchorX - rx * newW,
+        y: anchorY - ry * newH,
+        w: newW,
+        h: newH
+      });
+    }
+
+    // Drag to Pan
+    let isDragging = false, didDrag = false;
+    let dragStartClient = null, dragStartVb = null;
+    svg.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      isDragging = true;
+      didDrag = false;
+      dragStartClient = { x: e.clientX, y: e.clientY };
+      dragStartVb = { ...state.vb };
+      svg.setPointerCapture(e.pointerId);
+    });
+    svg.addEventListener('pointermove', (e) => {
+      if (!isDragging) return;
+      const dxPx = e.clientX - dragStartClient.x;
+      const dyPx = e.clientY - dragStartClient.y;
+      if (Math.hypot(dxPx, dyPx) > 4) didDrag = true;
+      if (!didDrag) return;
+      const rect = svg.getBoundingClientRect();
+      const scaleX = dragStartVb.w / rect.width;
+      const scaleY = dragStartVb.h / rect.height;
+      const s = Math.max(scaleX, scaleY);
+      applyViewBox({
+        x: dragStartVb.x - dxPx * s,
+        y: dragStartVb.y - dyPx * s,
+        w: dragStartVb.w,
+        h: dragStartVb.h
+      });
+    });
+    svg.addEventListener('pointerup', (e) => {
+      isDragging = false;
+      try { svg.releasePointerCapture(e.pointerId); } catch (_) {}
+      setTimeout(() => { didDrag = false; }, 0);
+    });
+    svg.addEventListener('click', (e) => {
+      if (!didDrag && e.target === svg) clearSelection(true);
+    });
+    svg.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const factor = e.deltaY > 0 ? 1.18 : 0.84;
+      zoomByFactor(factor, e.clientX, e.clientY);
+    }, { passive: false });
+
+    // --- CSV Export ---
+    function exportFilteredCsv() {
+      const rows = getFilteredUnits();
+      const headers = ['Company', 'Unit', 'Business Area', 'Sub-type', 'Service Form / Level', 'Municipality', 'Wellbeing County', 'Public Places', 'Usable Places (2.10.2026)', 'Notes'];
+      const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const lines = [headers.map(esc).join(',')];
+      for (const u of rows) {
+        lines.push([u.company, u.unit, u.sheet, u.subType, u.serviceLevel, u.municipality, u.hva, u.publicPlaces, u.usablePlaces, u.notes].map(esc).join(','));
+      }
+      const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'humana_validia_filtered_units.csv';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    // --- View Switcher ---
+    function switchView(v) {
+      state.view = v;
+      const isMap = v === 'map';
+      document.getElementById('mapViewContainer').classList.toggle('hidden', !isMap);
+      document.getElementById('tableViewContainer').classList.toggle('hidden', isMap);
+      document.getElementById('tableViewContainer').classList.toggle('flex', !isMap);
+
+      const tMap = document.getElementById('tabMap');
+      const tTbl = document.getElementById('tabTable');
+      tMap.className = isMap
+        ? 'px-3 py-1 rounded-md font-medium transition-colors bg-[var(--primary)] text-[var(--primary-foreground)]'
+        : 'px-3 py-1 rounded-md font-medium transition-colors text-[var(--muted-foreground)] hover:text-[var(--foreground)]';
+      tTbl.className = !isMap
+        ? 'px-3 py-1 rounded-md font-medium transition-colors bg-[var(--primary)] text-[var(--primary-foreground)]'
+        : 'px-3 py-1 rounded-md font-medium transition-colors text-[var(--muted-foreground)] hover:text-[var(--foreground)]';
+      renderAll();
+    }
+
+    // --- Event Listeners ---
+    document.getElementById('tabMap').addEventListener('click', () => switchView('map'));
+    document.getElementById('tabTable').addEventListener('click', () => switchView('table'));
+    document.getElementById('exportCsvBtn').addEventListener('click', exportFilteredCsv);
+    document.getElementById('exportCsvBtnTable').addEventListener('click', exportFilteredCsv);
+
+    document.getElementById('mobileFilterBtn').addEventListener('click', () => {
+      const p = document.getElementById('filterPanel');
+      p.classList.toggle('hidden');
+      p.classList.toggle('flex');
+    });
+
+    document.getElementById('searchInput').addEventListener('input', (e) => {
+      state.search = e.target.value;
+      renderAll();
+    });
+
+    document.querySelectorAll('.company-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.company = btn.getAttribute('data-company');
+        document.querySelectorAll('.company-btn').forEach(b => {
+          const on = b === btn;
+          b.className = on
+            ? 'company-btn px-2.5 py-1 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)] inline-flex items-center gap-1.5'
+            : 'company-btn px-2.5 py-1 rounded-md font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] inline-flex items-center gap-1.5';
+        });
+        renderAll();
+      });
+    });
+
+    document.querySelectorAll('.biz-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const b = btn.getAttribute('data-biz');
+        if (state.businesses.has(b)) {
+          if (state.businesses.size > 1) state.businesses.delete(b);
+        } else {
+          state.businesses.add(b);
+        }
+        renderAll();
+      });
+    });
+
+    document.getElementById('hvaSelect').addEventListener('change', (e) => {
+      state.hvaFilter = e.target.value;
+      if (state.hvaFilter !== 'ALL') {
+        const h = MAP_DATA.hvas.find(x => x.name === state.hvaFilter);
+        if (h) zoomToBox(h.bb, 36);
+      } else {
+        animateViewBox(PRESETS.all);
+      }
+      renderAll();
+    });
+
+    document.getElementById('subTypeSelect').addEventListener('change', (e) => {
+      state.subTypeFilter = e.target.value;
+      renderAll();
+    });
+
+    document.getElementById('resetFiltersBtn').addEventListener('click', () => {
+      state.search = '';
+      state.company = 'ALL';
+      state.businesses = new Set(['Lastensuojelu', 'Vammaiset', 'MT & Päihde']);
+      state.hvaFilter = 'ALL';
+      state.subTypeFilter = 'ALL';
+      document.getElementById('searchInput').value = '';
+      document.getElementById('hvaSelect').value = 'ALL';
+      document.getElementById('subTypeSelect').value = 'ALL';
+      document.querySelector('.company-btn[data-company="ALL"]').click();
+      clearSelection(false);
+      animateViewBox(PRESETS.all);
+      renderAll();
+    });
+
+    document.getElementById('clearSelectionBtn').addEventListener('click', () => clearSelection(true));
+
+    function setSegActive(activeBtn, inactiveBtn) {
+      activeBtn.className = 'px-2.5 py-1 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)]';
+      inactiveBtn.className = 'px-2.5 py-1 rounded-md font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)]';
+    }
+    document.getElementById('modeClusterBtn').addEventListener('click', () => {
+      state.displayMode = 'cluster';
+      setSegActive(document.getElementById('modeClusterBtn'), document.getElementById('modeUnitsBtn'));
+      renderAll();
+    });
+    document.getElementById('modeUnitsBtn').addEventListener('click', () => {
+      state.displayMode = 'units';
+      setSegActive(document.getElementById('modeUnitsBtn'), document.getElementById('modeClusterBtn'));
+      renderAll();
+    });
+
+    document.getElementById('colorBizBtn').addEventListener('click', () => {
+      state.colorBy = 'business';
+      setSegActive(document.getElementById('colorBizBtn'), document.getElementById('colorCompanyBtn'));
+      renderAll();
+    });
+    document.getElementById('colorCompanyBtn').addEventListener('click', () => {
+      state.colorBy = 'company';
+      setSegActive(document.getElementById('colorCompanyBtn'), document.getElementById('colorBizBtn'));
+      renderAll();
+    });
+
+    document.getElementById('choroplethToggleBtn').addEventListener('click', (e) => {
+      state.choropleth = !state.choropleth;
+      e.target.setAttribute('aria-pressed', String(state.choropleth));
+      e.target.textContent = `County Shading: ${state.choropleth ? 'On' : 'Off'}`;
+      e.target.className = state.choropleth
+        ? 'px-2.5 py-1.5 rounded-lg border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium shadow-sm'
+        : 'px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] backdrop-blur-sm text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] shadow-sm';
+      renderAll();
+    });
+
+    document.querySelectorAll('.preset-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-preset');
+        if (PRESETS[key]) animateViewBox(PRESETS[key]);
+      });
+    });
+
+    document.getElementById('zoomInBtn').addEventListener('click', () => zoomByFactor(0.72));
+    document.getElementById('zoomOutBtn').addEventListener('click', () => zoomByFactor(1.38));
+    document.getElementById('zoomResetBtn').addEventListener('click', () => animateViewBox(PRESETS.all));
+
+    document.querySelectorAll('.sort-th').forEach(th => {
+      th.addEventListener('click', () => {
+        const col = th.getAttribute('data-sort');
+        if (state.sortCol === col) {
+          state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
+        } else {
+          state.sortCol = col;
+          state.sortDir = 'asc';
+        }
+        renderTable(getFilteredUnits());
+      });
+    });
+
+    // --- Boot ---
+    initDropdowns();
+    initBaseMap();
+    renderAll();
+  </script>
+</body>
+</html>
